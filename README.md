@@ -1,0 +1,101 @@
+# ULTIMATE OMNI — Distributed Hermes Agent Army
+
+Turn 8 phones + 1 PC into a coordinated, 24/7, crash-resilient **agent army**.
+One **Manager** Hermes (you talk to it) decomposes your projects into tasks; many
+**Workers** (phones in Termux, a PC) execute them in parallel on a shared git repo.
+Free. One-time setup. Dangerous actions gate to you.
+
+## Architecture
+
+```
+        YOU  ──Telegram──▶  MANAGER (Hermes, 24/7 phone on charge)
+                                 │ owns the coord bus
+                                 ▼
+                  omni-coord (git repo = the work queue)
+                    board/tasks.json · agents/status.json · approvals/ · results/
+                                 │ pull / claim / push
+         ┌──────────────┬────────┴───────┬──────────────┐
+       WORKER 1      WORKER 2         WORKER 3 ...    WORKER N
+       (phone)       (phone)          (phone)         (PC 3-6h)
+         each works in a git worktree of the shared omni-code repo
+```
+
+- **Manager** decomposes → writes tasks to `board/tasks.json` → reaps dead workers →
+  gates dangerous approvals → reports to you on Telegram + dashboard.
+- **Workers** claim a task → execute it in an isolated git worktree of `omni-code` →
+  push the branch → write `results/<id>.md` → heartbeat every ~30s.
+- **Coord bus** is git-backed JSON (NOT shared SQLite — SQLite corrupts over a network).
+- **Dashboard** (Flask, free) reads the bus; optional Cloudflare Tunnel for anywhere access.
+
+## Prerequisites
+- GitHub account (free). Two private repos: `omni-coord` (bus) and `omni-code` (your projects).
+- On each Android phone: **Termux** + **Termux:Boot** from **F-Droid** (not Play Store).
+- One Telegram bot token (Manager only) via @BotFather.
+
+## Setup
+
+### 1. Manager (this PC, or a 24/7 phone)
+```bash
+git clone git@github.com:<YOU>/omni-coord.git ~/.hermes/omni/coord
+git clone git@github.com/<YOU>/omni-code.git ~/.hermes/omni/code
+git clone git@github.com/<YOU>/omni-skills.git ~/.hermes/skills-hub
+hermes skills tap add ~/.hermes/skills-hub
+hermes profile create manager && hermes profile use manager
+hermes setup                       # pick your provider/model
+hermes config set approvals.mode smart
+# load the CEO brain:
+hermes -s omni-manager
+# wire Telegram (you ↔ army):
+hermes gateway setup               # choose Telegram; paste token + chat id
+```
+
+### 2. Each Worker phone (run ONCE)
+```bash
+bash omni-worker-setup.sh          # clones repos, installs Hermes, enables 24/7 boot
+```
+Then install **Termux:Boot** from F-Droid and reboot. The phone works until you
+`touch ~/.hermes/omni/stop`. Keep it on charge, Battery Optimization OFF for Termux.
+
+### 3. Dashboard
+```bash
+cd omni-coord/dashboard && pip install flask
+OMNI_COORD=~/.hermes/omni/coord python app.py     # http://<host>:8080
+# anywhere access (free):  cloudflared tunnel --url http://localhost:8080
+```
+
+## Using the army
+Talk to the Manager on Telegram, e.g.:
+> "Build a Flask REST API for user management, highest quality, in omni-code."
+
+Manager decomposes → workers claim → you watch progress on the dashboard or ask
+the Manager "status". Destructive commands a worker wants to run appear in the
+dashboard's **Approvals** table and in Telegram; you reply approve/deny.
+
+## Closing the last 15% (Phase 9)
+- **Sandbox** heavy workers: run `sandbox/run-sandboxed.sh` so the PC worker is
+  fully autonomous while contained (`approvals.mode: off` inside the container).
+- **Instant comms**: enroll every device on a free Oracle Cloud Always-Free relay
+  (`hermes gateway enroll`) so agents message in real time, not 30s git-poll.
+- **Self-improving**: workers commit new `SKILL.md`s to `omni-skills`; all agents
+  pull → skills propagate across the army. The Curator self-prunes.
+- **Redundancy**: with 8 phones, if 1–2 die, the reclaim cron reassigns their tasks
+  within 20 min and the watchdog Telegram-alerts you. System stays 24/7.
+
+## Repo layout
+```
+omni-coord/   board.py (tested task queue) · worker.py · heartbeat.py ·
+               worker-loop.sh · omni-worker-setup.sh · resilience_*.py ·
+               dashboard/ (Flask, tested) · simulate_army.py (proven)
+omni-code/    your shared projects (one repo, or a mono-repo of many)
+omni-skills/  shared skill hub (omni-manager, omni-internet, …)
+skills/       source of the OMNI skills
+```
+
+## Tests
+```bash
+cd omni-coord && python test_board.py            # 5/5 board logic
+cd omni-coord && python simulate_army.py         # claim/reclaim proof
+cd omni-coord/dashboard && python test_app.py    # 4/4 dashboard
+```
+
+MIT licensed. Built on [Hermes Agent](https://github.com/NousResearch/hermes-agent).
