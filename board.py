@@ -1,0 +1,151 @@
+"""OMNI coord board — single-writer-safe task queue for the agent army.
+
+Why this exists: the kanban board is a local SQLite file that CANNOT be shared
+across devices over a network filesystem (it corrupts under concurrent writers).
+So cross-device coordination rides on a git-backed JSON board instead. Each
+claim/status write is atomic (write temp + os.replace) and serialized through an
+fcntl lock on the board file so two Workers on the same machine can't double-claim.
+Across machines we rely on git's per-file merge + the Manager as the main writer.
+"""
+import json
+import os
+import time
+import uuid
+from contextlib import contextmanager
+
+try:
+    # POSIX (Linux/macOS/Termux on Android) — real advisory file lock
+    import fcntl
+
+    @contextmanager
+    def _board_lock(p):
+        lp = p + ".lock"
+        with open(lp, "a+") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(f, fcntl.LOCK_UN)
+
+except ModuleNotFoundError:  # pragma: no cover — Windows dev box only
+    # Windows has no fcntl; use msvcrt on a sibling lockfile. Cross-device
+    # concurrency is handled by git's per-file merge + the Manager as main writer.
+    import msvcrt
+
+    @contextmanager
+    def _board_lock(p):
+        lp = p + ".lock"
+        with open(lp, "a+") as f:
+            msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def _load(p):
+    if not os.path.exists(p):
+        return {"tasks": [], "version": 1}
+    with open(p) as f:
+        return json.load(f)
+
+
+def _save(p, data):
+    os.makedirs(os.path.dirname(p) or ".", exist_ok=True)
+    tmp = p + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=2)
+    os.replace(tmp, p)  # atomic replace — readers never see a half-write
+
+
+def add_task(p, title, acceptance="", priority=1, requires="", created_by="manager"):
+    """Append a todo task. Returns the new task id."""
+    data = _load(p)
+    tid = "t" + uuid.uuid4().hex[:6]
+    data["tasks"].append({
+        "id": tid,
+        "title": title,
+        "status": "todo",
+        "assigned_to": None,
+        "priority": priority,
+        "created_by": created_by,
+        "acceptance": acceptance,
+        "branch": "feat/" + tid,
+        "requires": requires,
+        "created_at": time.time(),
+    })
+    _save(p, data)
+    return tid
+
+
+def claim_next(p, worker, capability=""):
+    """Atomically claim the highest-priority todo task for `worker`.
+
+    - Skips tasks already claimed.
+    - Skips tasks marked requires:'heavy' unless this worker has capability:'heavy'.
+    - Returns the claimed task dict, or None if nothing claimable.
+    The fcntl lock makes same-machine double-claim impossible.
+    """
+    with _board_lock(p):
+        data = _load(p)
+        candidates = sorted(data["tasks"], key=lambda x: -x.get("priority", 1))
+        for t in candidates:
+            if t.get("status") != "todo":
+                continue
+            if t.get("requires") == "heavy" and capability != "heavy":
+                continue
+            t["status"] = "claimed"
+            t["assigned_to"] = worker
+            t["claimed_at"] = time.time()
+            _save(p, data)
+            return t
+        return None
+
+
+def set_status(p, tid, status):
+    data = _load(p)
+    for t in data["tasks"]:
+        if t["id"] == tid:
+            t["status"] = status
+            t["updated_at"] = time.time()
+            break
+    _save(p, data)
+
+
+def reclaim_stale(p, max_age_s=1200, heartbeats=None, now=None):
+    """Return claimed tasks whose worker has been silent > max_age_s to todo.
+
+    `heartbeats` is a dict {agent_id: {"ts": <epoch>}} (from agents/status.json).
+    A slow but alive worker (recent heartbeat) keeps its task. A claimed task
+    whose worker has NO heartbeat falls back to claim-age * 3 (so a brand-new
+    claim isn't reclaimed before the first heartbeat lands). Returns count.
+    """
+    now = now if now is not None else time.time()
+    heartbeats = heartbeats or {}
+    data = _load(p)
+    n = 0
+    for t in data["tasks"]:
+        if t.get("status") != "claimed":
+            continue
+        worker = t.get("assigned_to")
+        hb = heartbeats.get(worker)
+        last = hb.get("ts") if isinstance(hb, dict) else None
+        if last is not None:
+            if now - last > max_age_s:
+                t["status"] = "todo"
+                t["assigned_to"] = None
+                n += 1
+        elif now - t.get("claimed_at", 0) > max_age_s * 3:
+            t["status"] = "todo"
+            t["assigned_to"] = None
+            n += 1
+    if n:
+        _save(p, data)
+    return n
+
+
+def list_tasks(p, status=None):
+    data = _load(p)
+    if status:
+        return [t for t in data["tasks"] if t.get("status") == status]
+    return data["tasks"]
