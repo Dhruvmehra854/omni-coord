@@ -1,0 +1,1 @@
+{"agents": {"phone-1": {"state": "idle", "ts": 1783754894.9100275, "capability": "light"}, "phone-2": {"state": "working:tX", "ts": 1783744895.9100296, "capability": "light"}, "phone-3": {"state": "crash", "ts": 1783754884.910032, "capability": "light"}}}
