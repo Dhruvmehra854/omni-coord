@@ -13,7 +13,8 @@ import time
 
 
 def main():
-    coord = sys.argv[1] if len(sys.argv) > 1 else "."
+    coord = sys.argv[1] if len(sys.argv) > 1 else os.environ.get(
+        "OMNI_COORD", os.path.expanduser("~/.hermes/omni/coord"))
     max_silent = int(sys.argv[2]) if len(sys.argv) > 2 else 1500
     status_p = os.path.join(coord, "agents", "status.json")
     if not os.path.exists(status_p):
