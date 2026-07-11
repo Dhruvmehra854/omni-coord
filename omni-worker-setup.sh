@@ -6,9 +6,9 @@
 set -e
 
 # ---- edit these two lines for each device ----
-OMNI_GIT="git@github.com:<YOU>/omni-coord.git"
-OMNI_CODE_GIT="git@github.com/<YOU>/omni-code.git"
-OMNI_SKILLS_GIT="git@github.com/<YOU>/omni-skills.git"
+OMNI_GIT="git@github.com:Dhruvmehra854/omni-coord.git"
+OMNI_CODE_GIT="git@github.com:Dhruvmehra854/omni-code.git"
+OMNI_SKILLS_GIT="git@github.com:Dhruvmehra854/omni-skills.git"
 # -----------------------------------------------
 
 HERMES_HOME="$HOME/.hermes"

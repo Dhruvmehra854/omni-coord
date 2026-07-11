@@ -1,1 +1,1 @@
-{"agents": {"phone-1": {"state": "idle", "ts": 1783755080.0574462, "capability": "light"}, "phone-2": {"state": "working:tX", "ts": 1783745081.0574477, "capability": "light"}, "phone-3": {"state": "crash", "ts": 1783755070.0574498, "capability": "light"}}}
+{"agents": {"phone-1": {"state": "idle", "ts": 1783755170.9122658, "capability": "light"}, "phone-2": {"state": "working:tX", "ts": 1783745171.9122677, "capability": "light"}, "phone-3": {"state": "crash", "ts": 1783755160.91227, "capability": "light"}}}

@@ -36,9 +36,9 @@ Free. One-time setup. Dangerous actions gate to you.
 
 ### 1. Manager (this PC, or a 24/7 phone)
 ```bash
-git clone git@github.com:<YOU>/omni-coord.git ~/.hermes/omni/coord
-git clone git@github.com/<YOU>/omni-code.git ~/.hermes/omni/code
-git clone git@github.com/<YOU>/omni-skills.git ~/.hermes/skills-hub
+git clone git@github.com:Dhruvmehra854/omni-coord.git ~/.hermes/omni/coord
+git clone git@github.com:Dhruvmehra854/omni-code.git ~/.hermes/omni/code
+git clone git@github.com:Dhruvmehra854/omni-skills.git ~/.hermes/skills-hub
 hermes skills tap add ~/.hermes/skills-hub
 hermes profile create manager && hermes profile use manager
 hermes setup                       # pick your provider/model
