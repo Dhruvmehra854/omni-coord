@@ -51,22 +51,25 @@ hermes gateway setup               # choose Telegram; paste token + chat id
 
 ### 2. Each Worker phone (run ONCE — the entire setup is this one line)
 
+`omni-coord` is a **private** repo, so the installer is fetched by cloning with
+your GitHub token embedded in the URL (the raw URL would 404 anonymously). The
+single line below installs Termux packages, installs Hermes, clones all three
+repos over HTTPS (no SSH keys to copy), writes the non-interactive config, taps
+the shared skill hub, enables 24/7 boot, and **starts the worker immediately**.
+
 For the **default OpenRouter** backend:
 ```bash
-GITHUB_TOKEN=ghp_xxx LLM_KEY=sk-or-yyy bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dhruvmehra854/omni-coord/main/omni-worker-setup.sh)"
+GITHUB_TOKEN=ghp_xxx LLM_KEY=sk-or-yyy bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dhruvmehra854/omni-coord/main/install.sh)"
 ```
 For a **custom OpenAI-compatible gateway** (e.g. the free gitlawb backend that
 serves `tencent/hy3`) just add `OMNI_PROVIDER=custom` — the base URL defaults
 to gitlawb, so you don't need to type it:
 ```bash
-GITHUB_TOKEN=ghp_xxx LLM_KEY=ogw_xxx OMNI_PROVIDER=custom bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dhruvmehra854/omni-coord/main/omni-worker-setup.sh)"
+GITHUB_TOKEN=ghp_xxx LLM_KEY=ogw_xxx OMNI_PROVIDER=custom bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dhruvmehra854/omni-coord/main/install.sh)"
 ```
 Replace `ghp_xxx` with a GitHub PAT (repo scope) and `LLM_KEY` with your LLM
-API key. That single line installs Termux packages, installs Hermes, clones all
-three repos over HTTPS (no SSH keys to copy), writes the non-interactive config,
-taps the shared skill hub, enables 24/7 boot, and **starts the worker immediately**.
-Nothing else to type. (If your `omni-coord` repo is public you can instead clone
-it directly instead of via the installer URL — see `install.sh`.)
+API key. `install.sh` clones `omni-coord` (with your token) and hands off to
+`omni-worker-setup.sh`. Nothing else to type.
 
 Then install **Termux:Boot** from F-Droid and reboot once, so the phone survives
 power-cycles. Until you `touch ~/.hermes/omni/stop`, the worker runs 24/7, auto-
