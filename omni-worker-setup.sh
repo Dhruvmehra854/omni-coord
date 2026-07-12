@@ -98,7 +98,6 @@ git -C "$SKILLS" remote set-url origin "https://github.com/Dhruvmehra854/omni-sk
 # ---------- 5. Configure Hermes non-interactively ---------------------------
 echo "[omni] writing Hermes config + secrets..."
 hermes config set model.provider "$OMNI_PROVIDER"
-hermes config set model.default "$OMNI_MODEL"
 if [ "$OMNI_PROVIDER" = "custom" ]; then
   hermes config set model.base_url "$OMNI_BASE_URL"
 fi
