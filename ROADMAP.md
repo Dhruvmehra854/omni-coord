@@ -13,8 +13,12 @@ comes from hardening + a proven smoke run, not from tokens.
   pause/resume) — verified the control routes mutate the real bus
 - resilience: 6/6 tests (watchdog alive/silent/crashed, reclaim stale/keep-alive,
   CLI entrypoint) — README "both tested" claim is now TRUE
-- manager.py: test_manager.py proves a project brief -> decomposed tasks on the
-  board (heavy-routed, all todo) via the real board.py (LLM stubbed only)
+- worker security gate (test_worker_security.py): a task whose title/result
+  matches a destructive pattern is BLOCKED from auto-commit, parks an approval,
+  and is NOT pushed — proven. guard.py also refuses to commit leaked secrets.
+- dashboard: mutating routes now REQUIRE OMNI_DASHBOARD_TOKEN (fail-closed if
+  unset); read-only GET routes stay open. 10/10 tests incl. 401 gate.
+- SECURITY.md: honest threat model + residual risks + minimum safe deployment.
 - END-TO-END SMOKE (smoke_prove.py): runs the REAL worker.py against a throwaway
   git bus. One task proven through the full loop:
     claimed -> executed in a git worktree -> heartbeat recorded ->

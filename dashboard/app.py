@@ -5,7 +5,9 @@ Mobile-first, dark, "god-level" control surface. Single file, no build step.
 Run:  python app.py            (serves on http://0.0.0.0:8080)
 Env:  OMNI_COORD  (path to omni-coord clone, default ~/.hermes/omni/coord)
       OMNI_CODE   (path to omni-code clone, optional)
+      OMNI_DASHBOARD_TOKEN  (REQUIRED — long random; mutating routes 401 without it)
 Public access (free):  cloudflared tunnel --url http://localhost:8080
+                        (tunnel carries the token; do NOT expose 8080 directly to the net)
 
 CONTROL (new): the dashboard is no longer read-only. It can
   - add tasks to the board (POST /api/task)
@@ -31,6 +33,32 @@ import board as board_mod  # the atomic, lock-guarded task queue
 app = Flask(__name__)
 COORD = os.environ.get("OMNI_COORD", os.path.expanduser("~/.hermes/omni/coord"))
 CODE = os.environ.get("OMNI_CODE", os.path.expanduser("~/.hermes/omni/code"))
+
+# SECURITY: the dashboard can add tasks, approve destructive commands, and
+# pause agents. That is privileged. Require a token on every mutating (POST)
+# route. Set OMNI_DASHBOARD_TOKEN to a long random string. If it is unset we
+# REFUSE to serve control routes (fail-closed) instead of running open.
+DASHBOARD_TOKEN = os.environ.get("OMNI_DASHBOARD_TOKEN", "")
+if not DASHBOARD_TOKEN:
+    # refuse to start without a token — better safe than an open control panel
+    # on 0.0.0.0. Generate one:  python -c "import secrets;print(secrets.token_hex(24))"
+    raise SystemExit(
+        "OMNI_DASHBOARD_TOKEN is not set. Refusing to start an unauthenticated "
+        "dashboard. Set it to a long random value, e.g.\n"
+        "  OMNI_DASHBOARD_TOKEN=$(python -c \"import secrets;print(secrets.token_hex(24))\") "
+        "python app.py")
+
+@app.before_request
+def _require_token():
+    # Read-only GET routes stay open so you can view status without the token.
+    # Any mutating request must carry the token in the X-OMNI-Token header or
+    # as ?token=. Missing/invalid token -> 401, no action taken.
+    if request.method == "GET":
+        return None
+    tok = request.headers.get("X-OMNI-Token") or request.args.get("token") or ""
+    if tok and tok == DASHBOARD_TOKEN:
+        return None
+    return jsonify({"ok": False, "error": "missing or invalid token"}), 401
 
 BOARD_P = os.path.join(COORD, "board", "tasks.json")
 STATUS_P = os.path.join(COORD, "agents", "status.json")

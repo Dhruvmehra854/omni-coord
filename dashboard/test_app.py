@@ -15,7 +15,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 # Make board.py (parent repo) importable for the dashboard under test.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# SECURITY: dashboard requires OMNI_DASHBOARD_TOKEN. Set it before import.
+os.environ["OMNI_DASHBOARD_TOKEN"] = "test-token-123"
 import app as dashboard
+
+
+TOKEN = "test-token-123"
 
 
 def _fake_env():
@@ -86,7 +91,8 @@ def test_index_renders():
 def test_add_task_via_api():
     d = _fake_env()
     c = dashboard.app.test_client()
-    r = c.post("/api/task", json={"title": "real work", "priority": 2})
+    r = c.post("/api/task", json={"title": "real work", "priority": 2},
+               headers={"X-OMNI-Token": TOKEN})
     assert r.status_code == 200
     assert r.get_json()["ok"] is True
     # board persisted the new task
@@ -98,14 +104,27 @@ def test_add_task_via_api():
 def test_add_task_rejects_empty():
     _fake_env()
     c = dashboard.app.test_client()
-    r = c.post("/api/task", json={"title": ""})
+    r = c.post("/api/task", json={"title": ""}, headers={"X-OMNI-Token": TOKEN})
     assert r.status_code == 400
+
+
+def test_control_requires_token():
+    _fake_env()
+    c = dashboard.app.test_client()
+    # no token -> 401, and nothing happens
+    r = c.post("/api/task", json={"title": "intruder work"})
+    assert r.status_code == 401
+    r2 = c.post("/api/approval", json={"agent": "phone-2", "decision": "approve"})
+    assert r2.status_code == 401
+    r3 = c.post("/api/agent/phone-1/pause")
+    assert r3.status_code == 401
 
 
 def test_approval_approve():
     _fake_env()
     c = dashboard.app.test_client()
-    r = c.post("/api/approval", json={"agent": "phone-2", "decision": "approve"})
+    r = c.post("/api/approval", json={"agent": "phone-2", "decision": "approve"},
+               headers={"X-OMNI-Token": TOKEN})
     assert r.status_code == 200 and r.get_json()["ok"]
     d = json.load(open(os.path.join(dashboard.APPROVALS_DIR, "phone-2.json")))
     assert d["decision"] == "approved"
@@ -114,7 +133,8 @@ def test_approval_approve():
 def test_approval_deny():
     _fake_env()
     c = dashboard.app.test_client()
-    r = c.post("/api/approval", json={"agent": "phone-2", "decision": "deny"})
+    r = c.post("/api/approval", json={"agent": "phone-2", "decision": "deny"},
+               headers={"X-OMNI-Token": TOKEN})
     assert r.status_code == 200
     d = json.load(open(os.path.join(dashboard.APPROVALS_DIR, "phone-2.json")))
     assert d["decision"] == "denied"
@@ -123,9 +143,9 @@ def test_approval_deny():
 def test_pause_resume_agent():
     _fake_env()
     c = dashboard.app.test_client()
-    r = c.post("/api/agent/phone-1/pause")
+    r = c.post("/api/agent/phone-1/pause", headers={"X-OMNI-Token": TOKEN})
     assert r.get_json()["ok"] and "phone-1" in r.get_json()["paused"]
-    r2 = c.post("/api/agent/phone-1/resume")
+    r2 = c.post("/api/agent/phone-1/resume", headers={"X-OMNI-Token": TOKEN})
     assert r2.get_json()["ok"] and "phone-1" not in r2.get_json()["paused"]
 
 
