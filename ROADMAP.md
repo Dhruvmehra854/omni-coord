@@ -13,6 +13,8 @@ comes from hardening + a proven smoke run, not from tokens.
   pause/resume) — verified the control routes mutate the real bus
 - resilience: 6/6 tests (watchdog alive/silent/crashed, reclaim stale/keep-alive,
   CLI entrypoint) — README "both tested" claim is now TRUE
+- manager.py: test_manager.py proves a project brief -> decomposed tasks on the
+  board (heavy-routed, all todo) via the real board.py (LLM stubbed only)
 - END-TO-END SMOKE (smoke_prove.py): runs the REAL worker.py against a throwaway
   git bus. One task proven through the full loop:
     claimed -> executed in a git worktree -> heartbeat recorded ->

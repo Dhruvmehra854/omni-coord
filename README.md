@@ -85,12 +85,20 @@ OMNI_COORD=~/.hermes/omni/coord python app.py     # http://<host>:8080
 ```
 
 ## Using the army
-Talk to the Manager on Telegram, e.g.:
-> "Build a Flask REST API for user management, highest quality, in omni-code."
+Two ways to give the army work:
+
+1. **CLI (give & forget):** `python manager.py ~/.hermes/omni/coord "Build a Flask
+   REST API for user management"` — the Manager decomposes the brief into tasks
+   on the board; workers claim and execute them autonomously.
+2. **Telegram:** talk to the Manager (once `hermes gateway setup` is wired),
+   e.g. *"Build a Flask REST API for user management, highest quality."*
 
 Manager decomposes → workers claim → you watch progress on the dashboard or ask
 the Manager "status". Destructive commands a worker wants to run appear in the
 dashboard's **Approvals** table and in Telegram; you reply approve/deny.
+
+The first real phone run is the one thing not covered by the test suite — see
+**PHONE_ONBOARDING.md** for the exact steps to prove the army on metal.
 
 ## Closing the last 15% (Phase 9)
 - **Sandbox** heavy workers: run `sandbox/run-sandboxed.sh` so the PC worker is
