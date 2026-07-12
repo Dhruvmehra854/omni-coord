@@ -7,11 +7,16 @@
 #
 # Paste this whole line into Termux and press enter:
 #
-#   GITHUB_TOKEN=ghp_xxx LLM_KEY=sk-or-yyy bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dhruvmehra854/omni-coord/main/omni-worker-setup.sh)"
+#   GITHUB_TOKEN=*** LLM_KEY=*** OMNI_PROVIDER=custom bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dhruvmehra854/omni-coord/main/install.sh)"
 #
-# If you host this repo publicly, you can instead fetch the script directly:
-#   GITHUB_TOKEN=ghp_xxx LLM_KEY=sk-or-yyy bash -c "git clone https://$GITHUB_TOKEN@github.com/Dhruvmehra854/omni-coord.git /tmp/omni-coord && bash /tmp/omni-coord/omni-worker-setup.sh"
+# The command above fetches THIS file (install.sh) from the repo's default
+# branch via the GitHub raw CDN. That CDN serves PUBLIC repos without auth, so
+# if omni-coord is PRIVATE you must use the token-clone form below instead
+# (it authenticates with your PAT and works for private repos):
 #
+#   GITHUB_TOKEN=*** LLM_KEY=*** bash -c "git clone https://***@github.com/Dhruvmehra854/omni-coord.git /tmp/omni-coord && bash /tmp/omni-coord/install.sh"
+#
+# (If you host the repo publicly, the raw-CDN form above also works.)
 # Optional env overrides: OMNI_PROVIDER (default openrouter), OMNI_MODEL, OMNI_HEAVY=1 (PC only)
 set -euo pipefail
 
