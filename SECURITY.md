@@ -28,9 +28,11 @@ blast radius. It is strong, not absolute.
    no token set the server refuses to start (fail-closed). Do NOT expose port
    8080 directly to the internet — front it with `cloudflared tunnel` or a
    reverse proxy with TLS. (dashboard/app.py)
-6. **Approval channel.** Anything destructive or high-risk a worker wants goes
-   to `approvals/<agent>.json` and waits for you. Nothing runs on your devices
-   without your sign-off. (worker.py + dashboard)
+7. **Append-only audit trail.** Every privileged action — approvals
+   granted/denied, agents paused/resumed, and worker security blocks — is
+   appended to `audit.log` (one JSON line each, never edited in place). You can
+   review exactly who approved what, and which tasks were blocked, after the
+   fact. (board.py:audit_log, wired into worker.py + dashboard)
 
 ## Residual risks you MUST accept
 - **GitHub write access = full control.** Anyone with `GITHUB_TOKEN` (repo

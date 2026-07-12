@@ -69,6 +69,20 @@ def test_reclaim_returns_stale_claim_to_todo():
     assert board.claim_next(p, "rescuer")["id"] == tid
 
 
+def test_audit_log_is_append_only():
+    import time as _t
+    coord = tempfile.mkdtemp()
+    board.audit_log(coord, "approval_approved", {"agent": "a1", "task": "t1"})
+    board.audit_log(coord, "security_block", {"agent": "a2", "task": "t2", "reason": "rm -rf"})
+    log = open(os.path.join(coord, "audit.log")).read().strip().splitlines()
+    assert len(log) == 2
+    e0, e1 = json.loads(log[0]), json.loads(log[1])
+    assert e0["kind"] == "approval_approved" and e0["data"]["agent"] == "a1"
+    assert e1["kind"] == "security_block" and "rm -rf" in e1["data"]["reason"]
+    # each line is a complete JSON object; nothing is overwritten
+    assert all(json.loads(line) for line in log)
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     passed = 0

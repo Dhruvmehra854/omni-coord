@@ -149,3 +149,22 @@ def list_tasks(p, status=None):
     if status:
         return [t for t in data["tasks"] if t.get("status") == status]
     return data["tasks"]
+
+
+def audit_log(coord, kind, data):
+    """Append-only audit trail under <coord>/audit.log (one JSON object per line).
+
+    Records privileged actions — approvals granted/denied, agents paused/resumed,
+    and security blocks raised by workers — so nothing sensitive happens silently.
+    Append-only + atomic per line; never edited in place.
+    """
+    import datetime
+    p = os.path.join(coord, "audit.log")
+    entry = {
+        "ts": time.time(),
+        "iso": datetime.datetime.utcnow().isoformat() + "Z",
+        "kind": kind,
+        "data": data,
+    }
+    with open(p, "a") as f:
+        f.write(json.dumps(entry) + "\n")

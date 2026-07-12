@@ -186,6 +186,7 @@ def api_approval():
     d["decision"] = "approved" if decision == "approve" else "denied"
     d["decided_at"] = time.time()
     json.dump(d, open(fp, "w"), indent=2)
+    board_mod.audit_log(COORD, "approval_" + d["decision"], {"agent": agent, "task": d.get("task"), "cmd": d.get("cmd")})
     _git_push()
     return jsonify({"ok": True})
 
@@ -202,6 +203,7 @@ def api_agent_ctrl(aid, action):
         return jsonify({"ok": False, "error": "action must be pause|resume"}), 400
     ctrl["paused"] = sorted(paused)
     json.dump(ctrl, open(CONTROL_P, "w"), indent=2)
+    board_mod.audit_log(COORD, "agent_" + action, {"agent": aid})
     _git_push()
     return jsonify({"ok": True, "paused": sorted(paused)})
 

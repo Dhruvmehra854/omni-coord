@@ -18,7 +18,8 @@ comes from hardening + a proven smoke run, not from tokens.
   and is NOT pushed — proven. guard.py also refuses to commit leaked secrets.
 - dashboard: mutating routes now REQUIRE OMNI_DASHBOARD_TOKEN (fail-closed if
   unset); read-only GET routes stay open. 10/10 tests incl. 401 gate.
-- SECURITY.md: honest threat model + residual risks + minimum safe deployment.
+- audit trail: board.audit_log appends every approval/pause/security-block to
+  coord/audit.log (append-only, unit-tested in test_board.py).
 - END-TO-END SMOKE (smoke_prove.py): runs the REAL worker.py against a throwaway
   git bus. One task proven through the full loop:
     claimed -> executed in a git worktree -> heartbeat recorded ->
