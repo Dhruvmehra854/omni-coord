@@ -58,6 +58,29 @@ git config --global credential.helper store
 printf 'https://%s@github.com\n' "$GITHUB_TOKEN" | git credential approve 2>/dev/null \
   || printf 'https://%s@github.com\n' "$GITHUB_TOKEN" >> "$HOME/.git-credentials"
 
+# ---------- 2b. Best-effort auto-create the army repos -------------------
+# If your PAT has repo-creation rights, this makes the phone command truly
+# one-shot (no manual repo creation). If not, it warns and continues — the
+# worker still runs against omni-coord; omni-code/skills just won't get
+# pushed until you create them.
+ensure_repo() {  # $1=name
+  local name="$1"
+  if curl -fsS -H "Authorization: Bearer $GITHUB_TOKEN" \
+       "https://api.github.com/repos/Dhruvmehra854/$name" >/dev/null 2>&1; then
+    echo "[omni] repo $name exists"
+  else
+    echo "[omni] creating private repo $name ..."
+    curl -fsS -X POST -H "Authorization: Bearer $GITHUB_TOKEN" \
+      -H "Content-Type: application/json" \
+      -d "{\"name\":\"$name\",\"private\":true,\"auto_init\":true}" \
+      "https://api.github.com/user/repos" >/dev/null 2>&1 \
+      && echo "[omni]   created $name" \
+      || echo "[omni]   could not auto-create $name (PAT needs repo-creation rights) — create it manually"
+  fi
+}
+ensure_repo omni-code
+ensure_repo omni-skills
+
 # ---------- 2. Termux system packages (skipped on non-Termux) ---------------
 if command -v pkg >/dev/null 2>&1 && [ -d "/data/data/com.termux" ]; then
   echo "[omni] Termux detected — installing packages..."
