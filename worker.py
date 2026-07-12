@@ -163,6 +163,8 @@ def main():
                 "git -C %s add -A && git -C %s commit -m 'omni: %s' && git -C %s push -u origin %s"
                 % (wt, wt, tid, wt, task["branch"]),
                 reason)
+            board.audit_log(coord, "security_block", {
+                "agent": agent, "task": tid, "reason": reason})
             print("[worker] SECURITY: blocked auto-commit for", tid, "-", reason)
         else:
             # push result + mark status
