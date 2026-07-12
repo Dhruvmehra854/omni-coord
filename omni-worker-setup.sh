@@ -32,6 +32,13 @@ prompt_secret() {  # $1=varname $2=prompt
 prompt_secret GITHUB_TOKEN "GitHub PAT (repo scope, hidden): "
 prompt_secret LLM_KEY     "LLM API key (hidden): "
 : "${OMNI_PROVIDER:=openrouter}"
+# Custom (OpenAI-compatible) gateway support — e.g. the user's free gitlawb backend.
+# For OMNI_PROVIDER=custom, OMNI_BASE_URL defaults to gitlawb and OMNI_MODEL to tencent/hy3,
+# so the user's one-liner stays short: just add OMNI_PROVIDER=custom.
+if [ "$OMNI_PROVIDER" = "custom" ]; then
+  : "${OMNI_BASE_URL:=https://opengateway.gitlawb.com/v1}"
+  : "${OMNI_MODEL:=tencent/hy3}"
+fi
 : "${OMNI_COORD_GIT:=https://github.com/Dhruvmehra854/omni-coord.git}"
 : "${OMNI_CODE_GIT:=https://github.com/Dhruvmehra854/omni-code.git}"
 : "${OMNI_SKILLS_GIT:=https://github.com/Dhruvmehra854/omni-skills.git}"
@@ -91,6 +98,10 @@ git -C "$SKILLS" remote set-url origin "https://github.com/Dhruvmehra854/omni-sk
 # ---------- 5. Configure Hermes non-interactively ---------------------------
 echo "[omni] writing Hermes config + secrets..."
 hermes config set model.provider "$OMNI_PROVIDER"
+hermes config set model.default "$OMNI_MODEL"
+if [ "$OMNI_PROVIDER" = "custom" ]; then
+  hermes config set model.base_url "$OMNI_BASE_URL"
+fi
 [ -n "${OMNI_MODEL:-}" ] && hermes config set model.default "$OMNI_MODEL"
 hermes config set agent.max_turns 60
 hermes config set approvals.mode smart
@@ -103,6 +114,7 @@ case "$OMNI_PROVIDER" in
   anthropic)  KEYNAME=ANTHROPIC_API_KEY ;;
   openai)     KEYNAME=OPENAI_API_KEY ;;
   deepseek)   KEYNAME=DEEPSEEK_API_KEY ;;
+  custom)     KEYNAME=OPENAI_API_KEY ; hermes config set model.api_key "$LLM_KEY" ;;
   *)          KEYNAME="${OMNI_PROVIDER^^}_API_KEY" ;;
 esac
 grep -q "$KEYNAME=" "$ENV_FILE" 2>/dev/null || echo "$KEYNAME=$LLM_KEY" >> "$ENV_FILE"

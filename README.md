@@ -50,10 +50,18 @@ hermes gateway setup               # choose Telegram; paste token + chat id
 ```
 
 ### 2. Each Worker phone (run ONCE — the entire setup is this one line)
+
+For the **default OpenRouter** backend:
 ```bash
-GITHUB_TOKEN=ghp_xxx LLM_KEY=sk-or-yyy bash -c "$(curl -fsSL https://hermes-agent.nousresearch.com/install-omni.sh)"
+GITHUB_TOKEN=ghp_xxx LLM_KEY=sk-or-yyy bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dhruvmehra854/omni-coord/main/omni-worker-setup.sh)"
 ```
-Replace `ghp_xxx` with a GitHub PAT (repo scope) and `sk-or-yyy` with your LLM
+For a **custom OpenAI-compatible gateway** (e.g. the free gitlawb backend that
+serves `tencent/hy3`) just add `OMNI_PROVIDER=custom` — the base URL defaults
+to gitlawb, so you don't need to type it:
+```bash
+GITHUB_TOKEN=ghp_xxx LLM_KEY=ogw_xxx OMNI_PROVIDER=custom bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dhruvmehra854/omni-coord/main/omni-worker-setup.sh)"
+```
+Replace `ghp_xxx` with a GitHub PAT (repo scope) and `LLM_KEY` with your LLM
 API key. That single line installs Termux packages, installs Hermes, clones all
 three repos over HTTPS (no SSH keys to copy), writes the non-interactive config,
 taps the shared skill hub, enables 24/7 boot, and **starts the worker immediately**.

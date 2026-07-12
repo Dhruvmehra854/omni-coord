@@ -7,7 +7,7 @@
 #
 # Paste this whole line into Termux and press enter:
 #
-#   GITHUB_TOKEN=ghp_xxx LLM_KEY=sk-or-yyy bash -c "$(curl -fsSL https://hermes-agent.nousresearch.com/install-omni.sh)"
+#   GITHUB_TOKEN=ghp_xxx LLM_KEY=sk-or-yyy bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dhruvmehra854/omni-coord/main/omni-worker-setup.sh)"
 #
 # If you host this repo publicly, you can instead fetch the script directly:
 #   GITHUB_TOKEN=ghp_xxx LLM_KEY=sk-or-yyy bash -c "git clone https://$GITHUB_TOKEN@github.com/Dhruvmehra854/omni-coord.git /tmp/omni-coord && bash /tmp/omni-coord/omni-worker-setup.sh"
