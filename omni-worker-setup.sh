@@ -1,47 +1,144 @@
-#!/data/data/com.termux/files/usr/bin/bash
-# ULTIMATE OMNI — Worker bootstrap for Termux (Android). RUN ONCE.
-# Installs Hermes, clones the coord/code/skills repos, taps the shared skill hub,
-# and enables 24/7 autostart via Termux:Boot. After this, the phone works until
-# you delete ~/.hermes/omni/stop and reboot (or run: touch ~/.hermes/omni/stop).
-set -e
+#!/usr/bin/env bash
+# ═══════════════════════════════════════════════════════════════════════════
+#  ULTIMATE OMNI — ONE-COMMAND WORKER BOOTSTRAP (Termux / Android)
+#
+#  Paste THIS into Termux. It installs everything, clones the repos, wires
+#  Hermes, taps the shared skills, enables 24/7 autostart, and STARTS the
+#  worker immediately. No interactive wizard, no SSH keys to hand-copy.
+#
+#  The only two things a script cannot invent are secrets. Pass them as
+#  environment variables on the same line:
+#
+#      GITHUB_TOKEN=ghp_xxx LLM_KEY=sk-or-xxx bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dhruvmehra854/omni-coord/main/omni-worker-setup.sh)"
+#
+#  If you omit them, the script will prompt you to type them (hidden input).
+#  Prefer the env-var form so the whole thing is truly hands-off.
+#
+#  Options (also env vars):
+#      OMNI_HEAVY=1        advertise "heavy" capability (use on the PC, not phone)
+#      OMNI_PROVIDER=openrouter   (openrouter | anthropic | openai | deepseek | ...)
+#      OMNI_MODEL=         optional explicit model id
+#      OMNI_CODE_GIT / OMNI_SKILLS_GIT / OMNI_COORD_GIT   override repo URLs
+# ═══════════════════════════════════════════════════════════════════════════
+set -euo pipefail
+trap 'echo "[omni] ERROR on line $LINENO — setup aborted." >&2' ERR
 
-# ---- edit these two lines for each device ----
-OMNI_GIT="git@github.com:Dhruvmehra854/omni-coord.git"
-OMNI_CODE_GIT="git@github.com:Dhruvmehra854/omni-code.git"
-OMNI_SKILLS_GIT="git@github.com:Dhruvmehra854/omni-skills.git"
-# -----------------------------------------------
+# ---------- 1. Secrets (from env, else hidden prompt) -----------------------
+prompt_secret() {  # $1=varname $2=prompt
+  if [ -z "${!1:-}" ]; then
+    read -rsp "$2" "$1"; echo
+  fi
+}
+prompt_secret GITHUB_TOKEN "GitHub PAT (repo scope, hidden): "
+prompt_secret LLM_KEY     "LLM API key (hidden): "
+: "${OMNI_PROVIDER:=openrouter}"
+: "${OMNI_COORD_GIT:=https://github.com/Dhruvmehra854/omni-coord.git}"
+: "${OMNI_CODE_GIT:=https://github.com/Dhruvmehra854/omni-code.git}"
+: "${OMNI_SKILLS_GIT:=https://github.com/Dhruvmehra854/omni-skills.git}"
 
-HERMES_HOME="$HOME/.hermes"
+HERMES_HOME="${HERMES_HOME:-$HOME/.hermes}"
 export HERMES_HOME
+OMNI_DIR="$HERMES_HOME/omni"
+COORD="$OMNI_DIR/coord"
+CODE="$OMNI_DIR/code"
+SKILLS="$HERMES_HOME/skills-hub"
+echo "[omni] HERMES_HOME=$HERMES_HOME  provider=$OMNI_PROVIDER"
 
-echo "[omni] installing Termux packages..."
-pkg update -y && pkg install -y python git openssl binutils termux-api curl
+# ---------- 2. Termux system packages (skipped on non-Termux) ---------------
+if command -v pkg >/dev/null 2>&1 && [ -d "/data/data/com.termux" ]; then
+  echo "[omni] Termux detected — installing packages..."
+  pkg update -y && pkg install -y python git openssh openssl binutils termux-api curl
+fi
 
-echo "[omni] installing Hermes Agent..."
-curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash
+# ---------- 3. Install Hermes Agent (non-interactive) -----------------------
+if ! command -v hermes >/dev/null 2>&1; then
+  echo "[omni] installing Hermes Agent..."
+  curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash
+  # make sure the launcher is on PATH for this session
+  export PATH="$HOME/.local/bin:$HOME/.cargo/bin:/data/data/com.termux/files/usr/bin:$PATH"
+fi
+command -v hermes >/dev/null 2>&1 || { echo "[omni] FATAL: hermes not found after install." >&2; exit 1; }
+echo "[omni] Hermes: $(hermes --version 2>/dev/null || echo present)"
 
-mkdir -p "$HERMES_HOME/omni"
-git clone "$OMNI_GIT" "$HERMES_HOME/omni/coord"
-git clone "$OMNI_CODE_GIT" "$HERMES_HOME/omni/code" || echo "[omni] code repo optional, clone later"
-git clone "$OMNI_SKILLS_GIT" "$HERMES_HOME/skills-hub" || echo "[omni] skills hub optional"
+# ---------- 4. Clone the three repos over HTTPS using the token -------------
+# Embedding the token in the remote URL lets pushes work with zero SSH setup.
+mkdir -p "$OMNI_DIR"
+clone_or_pull() {  # $1=url $2=dest
+  local url="$1" dest="$2"
+  if [ -d "$dest/.git" ]; then
+    echo "[omni] $dest already present — pulling latest"
+    git -C "$dest" pull -q 2>/dev/null || true
+  else
+    echo "[omni] cloning $url"
+    git clone "https://${GITHUB_TOKEN}@${url#https://}" "$dest"
+  fi
+}
+clone_or_pull "$OMNI_COORD_GIT"  "$COORD"
+clone_or_pull "$OMNI_CODE_GIT"   "$CODE"   || echo "[omni] code repo optional"
+clone_or_pull "$OMNI_SKILLS_GIT" "$SKILLS" || echo "[omni] skills hub optional"
+# keep token out of saved remotes for cleanliness
+git -C "$COORD"  remote set-url origin "https://github.com/Dhruvmehra854/omni-coord.git" 2>/dev/null || true
+git -C "$CODE"   remote set-url origin "https://github.com/Dhruvmehra854/omni-code.git"   2>/dev/null || true
+git -C "$SKILLS" remote set-url origin "https://github.com/Dhruvmehra854/omni-skills.git" 2>/dev/null || true
 
-# shared skills for every worker
-hermes skills tap add "$HERMES_HOME/skills-hub" || true
-
-# configure (interactive first time: pick provider/model, token)
-hermes config set approvals.mode smart
+# ---------- 5. Configure Hermes non-interactively ---------------------------
+echo "[omni] writing Hermes config + secrets..."
+hermes config set model.provider "$OMNI_PROVIDER"
+[ -n "${OMNI_MODEL:-}" ] && hermes config set model.default "$OMNI_MODEL"
 hermes config set agent.max_turns 60
+hermes config set approvals.mode smart
 
-# 24/7 autostart via Termux:Boot (install that app from F-Droid separately)
+# Secrets go in ~/.hermes/.env (Hermes auto-loads this). Map provider->env var.
+ENV_FILE="$HERMES_HOME/.env"
+touch "$ENV_FILE"
+case "$OMNI_PROVIDER" in
+  openrouter) KEYNAME=OPENROUTER_API_KEY ;;
+  anthropic)  KEYNAME=ANTHROPIC_API_KEY ;;
+  openai)     KEYNAME=OPENAI_API_KEY ;;
+  deepseek)   KEYNAME=DEEPSEEK_API_KEY ;;
+  *)          KEYNAME="${OMNI_PROVIDER^^}_API_KEY" ;;
+esac
+grep -q "$KEYNAME=" "$ENV_FILE" 2>/dev/null || echo "$KEYNAME=$LLM_KEY" >> "$ENV_FILE"
+# also stash the github token so future git ops (e.g. skills push) work
+grep -q "GITHUB_TOKEN=" "$ENV_FILE" 2>/dev/null || echo "GITHUB_TOKEN=$GITHUB_TOKEN" >> "$ENV_FILE"
+
+# ---------- 6. Tap the shared skill hub -------------------------------------
+hermes skills tap add "$SKILLS" || true
+
+# ---------- 7. Capability (light on phone, heavy on PC) ---------------------
+if [ "${OMNI_HEAVY:-0}" = "1" ]; then
+  touch "$OMNI_DIR/capability_heavy"
+  echo "[omni] advertised HEAVY capability"
+else
+  echo "[omni] advertised LIGHT capability (phone)"
+fi
+
+# ---------- 8. 24/7 autostart via Termux:Boot -------------------------------
 mkdir -p "$HOME/.termux/boot"
-cat > "$HOME/.termux/boot/start-omni.sh" <<'EOF'
+cat > "$HOME/.termux/boot/start-omni.sh" <<EOF
 #!/data/data/com.termux/files/usr/bin/bash
 termux-wake-lock
 sleep 15
-nohup bash "$HOME/.hermes/omni/worker-loop.sh" >> "$HOME/.hermes/omni/worker.log" 2>&1 &
+nohup bash "\$HERMES_HOME/omni/worker-loop.sh" >> "\$HERMES_HOME/omni/worker.log" 2>&1 &
 EOF
 chmod +x "$HOME/.termux/boot/start-omni.sh"
 
-echo "[omni] DONE. Install 'Termux:Boot' from F-Droid, then reboot the phone."
-echo "[omni] To stop: touch ~/.hermes/omni/stop  (supervisor exits on next loop)."
-echo "[omni] Tip: keep the phone on charge, Battery Optimization OFF for Termux."
+# ---------- 9. Start the worker NOW (so it's live immediately) --------------
+echo "[omni] starting worker loop..."
+nohup bash "$COORD/worker-loop.sh" >> "$OMNI_DIR/worker.log" 2>&1 &
+sleep 4
+if pgrep -f "worker-loop.sh" >/dev/null; then
+  echo "[omni] ✅ WORKER ONLINE. It will heartbeat to the board and claim tasks."
+else
+  echo "[omni] ⚠ worker did not start — check $OMNI_DIR/worker.log"
+fi
+
+echo
+echo "══════════════════════════════════════════════════════════════════"
+echo " OMNI WORKER READY."
+echo "  • Installs done, repos cloned, Hermes configured, skills tapped."
+echo "  • Worker is running and will auto-restart on crash + after reboot"
+echo "    (install 'Termux:Boot' from F-Droid for reboot persistence)."
+echo "  • Stop anytime:  touch ~/.hermes/omni/stop"
+echo "  • Logs:          tail -f ~/.hermes/omni/worker.log"
+echo "══════════════════════════════════════════════════════════════════"
