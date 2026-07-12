@@ -44,6 +44,13 @@ CODE="$OMNI_DIR/code"
 SKILLS="$HERMES_HOME/skills-hub"
 echo "[omni] HERMES_HOME=$HERMES_HOME  provider=$OMNI_PROVIDER"
 
+# ---------- 2b. Silent git auth (so runtime pushes NEVER prompt) -----------
+# Cache the GitHub token in git's credential store so every clone/pull/push —
+# including the worker pushing task branches at 3am — authenticates silently.
+git config --global credential.helper store
+printf 'https://%s@github.com\n' "$GITHUB_TOKEN" | git credential approve 2>/dev/null \
+  || printf 'https://%s@github.com\n' "$GITHUB_TOKEN" >> "$HOME/.git-credentials"
+
 # ---------- 2. Termux system packages (skipped on non-Termux) ---------------
 if command -v pkg >/dev/null 2>&1 && [ -d "/data/data/com.termux" ]; then
   echo "[omni] Termux detected — installing packages..."

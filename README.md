@@ -49,12 +49,22 @@ hermes -s omni-manager
 hermes gateway setup               # choose Telegram; paste token + chat id
 ```
 
-### 2. Each Worker phone (run ONCE)
+### 2. Each Worker phone (run ONCE — the entire setup is this one line)
 ```bash
-bash omni-worker-setup.sh          # clones repos, installs Hermes, enables 24/7 boot
+GITHUB_TOKEN=ghp_xxx LLM_KEY=sk-or-yyy bash -c "$(curl -fsSL https://hermes-agent.nousresearch.com/install-omni.sh)"
 ```
-Then install **Termux:Boot** from F-Droid and reboot. The phone works until you
-`touch ~/.hermes/omni/stop`. Keep it on charge, Battery Optimization OFF for Termux.
+Replace `ghp_xxx` with a GitHub PAT (repo scope) and `sk-or-yyy` with your LLM
+API key. That single line installs Termux packages, installs Hermes, clones all
+three repos over HTTPS (no SSH keys to copy), writes the non-interactive config,
+taps the shared skill hub, enables 24/7 boot, and **starts the worker immediately**.
+Nothing else to type. (If your `omni-coord` repo is public you can instead clone
+it directly instead of via the installer URL — see `install.sh`.)
+
+Then install **Termux:Boot** from F-Droid and reboot once, so the phone survives
+power-cycles. Until you `touch ~/.hermes/omni/stop`, the worker runs 24/7, auto-
+restarts on crash, and pushes results back to the board. Keep it on charge,
+Battery Optimization OFF for Termux. Optional `OMNI_HEAVY=1` advertises heavy
+build/test capability (use on the PC, not on phones).
 
 ### 3. Dashboard
 ```bash
