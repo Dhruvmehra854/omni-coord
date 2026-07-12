@@ -115,8 +115,17 @@ skills/       source of the OMNI skills
 ## Tests
 ```bash
 cd omni-coord && python test_board.py            # 5/5 board logic
-cd omni-coord && python simulate_army.py         # claim/reclaim proof
-cd omni-coord/dashboard && python test_app.py    # 4/4 dashboard
+cd omni-coord && python test_resilience.py       # 6/6 watchdog + reclaim
+cd omni-coord && python smoke_prove.py           # END-TO-END: 1 real worker
+cd omni-coord/dashboard && python test_app.py    # 9/9 control dashboard
 ```
+- `smoke_prove.py` runs the REAL worker.py against a throwaway git bus: it
+  claims a task, executes it in a git worktree, heartbeats, writes a result,
+  pushes the branch, and (proven) respects the pause channel + propagates
+  agent-published skills. The only stubbed piece is the LLM (`hermes chat`),
+  which is replaced by a fake that performs the real file/git mechanics.
+- Live Termux phone runs are NOT covered by the suite (no phone in CI); the
+  one-liner installer is verified by `bash -n` + the stub harness on the
+  worker-setup script.
 
 MIT licensed. Built on [Hermes Agent](https://github.com/NousResearch/hermes-agent).

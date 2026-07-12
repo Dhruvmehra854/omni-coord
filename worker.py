@@ -20,11 +20,51 @@ def _is_heavy():
     return os.path.exists(os.path.expanduser("~/.hermes/omni/capability_heavy"))
 
 
+def _paused(coord):
+    """True if this agent is in the Manager's pause set (control/paused.json)."""
+    p = os.path.join(coord, "control", "paused.json")
+    if not os.path.exists(p):
+        return False
+    try:
+        return _agent_in_paused(p, sys.argv[1])
+    except Exception:
+        return False
+
+
+def _agent_in_paused(p, agent):
+    data = json.load(open(p))
+    return agent in set(data.get("paused", []))
+
+
+def _hermes_bin():
+    """Resolve the hermes executable portably.
+
+    On Termux/Linux `hermes` (shebang) runs directly. On Windows the launcher
+    ships as `hermes.bat`/`.cmd` and CreateProcess won't append extensions to a
+    bare name, so we resolve it explicitly via PATHEXT.
+    """
+    name = "hermes"
+    path = os.environ.get("PATH", "")
+    exts = os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";")
+    # exact name first (POSIX shebang case)
+    for d in path.split(os.pathsep):
+        p = os.path.join(d, name)
+        if os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+    # Windows: try each PATHEXT extension
+    for d in path.split(os.pathsep):
+        for ext in exts:
+            p = os.path.join(d, name + ext)
+            if os.path.isfile(p):
+                return p
+    return name  # fall back; let the error surface clearly
+
+
 def _run(prompt, cwd):
     """Execute a task via Hermes. Returns (returncode, stdout)."""
     try:
         r = subprocess.run(
-            ["hermes", "chat", "-q", prompt, "-w"],
+            [_hermes_bin(), "chat", "-q", prompt, "-w"],
             cwd=cwd, capture_output=True, text=True, timeout=1800,
         )
         return r.returncode, (r.stdout + r.stderr)[-8000:]
@@ -48,6 +88,13 @@ def main():
     max_runtime = 1800
 
     while True:
+        # Manager pause: respect the control channel, then idle-poll.
+        if _paused(coord):
+            subprocess.run(["python", os.path.join(coord, "heartbeat.py"),
+                            agent, "paused", coord], stderr=subprocess.DEVNULL)
+            time.sleep(20)
+            continue
+
         # heartbeat: alive
         subprocess.run(["python", os.path.join(coord, "heartbeat.py"),
                         agent, "idle", coord], stderr=subprocess.DEVNULL)
@@ -76,11 +123,18 @@ def main():
             f"Work inside directory: {wt}\n"
             f"Do the work, then `git -C {wt} add -A && git commit -m \"omni: {tid}\" && "
             f"git -C {wt} push -u origin {task['branch']}`.\n"
+            f"If the task needs web research, learning, or fetching a page/transcript, "
+            f"load the omni-internet skill (agent-reach): read any page via "
+            f"`curl -s https://r.jina.ai/<URL>`, YouTube via `yt-dlp --write-subs "
+            f"--skip-download <URL>`, and cite sources in your result.\n"
             f"If you must run a DESTRUCTIVE or HIGH-RISK command (rm -rf, git reset --hard, "
             f"force push, format disk, install system packages, etc.), DO NOT run it. "
             f"Instead write the exact command to {coord}/approvals/{agent}.json as "
             f'{{"task":"{tid}","cmd":"<the command>","reason":"..."}} and stop. '
-            f"The Manager will approve or deny it."
+            f"The Manager will approve or deny it.\n"
+            f"If you discover a reusable technique for this project, you MAY create a "
+            f"new skill: write a SKILL.md into {coord}/../omni-skills/ and commit it so "
+            f"all agents can use it (skill-gen). Keep it small and tested."
         )
         rc, out = _run(prompt, wt)
 
@@ -90,6 +144,20 @@ def main():
         board.set_status(board_path, tid, "done" if rc == 0 else "blocked")
         with open(os.path.join(coord, "results", tid + ".md"), "w") as f:
             f.write(f"# {tid}: {task['title']}\n\nAgent: {agent}\nReturn: {rc}\n\n```\n{out}\n```\n")
+
+        # skill-gen: if the agent authored a new SKILL.md in the shared skills
+        # hub, commit + push it so every other agent pulls it on next sync.
+        skills_hub = os.path.join(coord, "..", "omni-skills")
+        if os.path.isdir(skills_hub):
+            st = subprocess.run(["git", "-C", skills_hub, "status", "--porcelain"],
+                                capture_output=True, text=True)
+            if st.stdout.strip():
+                subprocess.run(["git", "-C", skills_hub, "add", "-A"],
+                               stderr=subprocess.DEVNULL)
+                subprocess.run(["git", "-C", skills_hub, "commit", "-q",
+                                "-m", f"skill-gen: {tid}"], stderr=subprocess.DEVNULL)
+                subprocess.run(["git", "-C", skills_hub, "push", "-q", "origin", "HEAD"],
+                               stderr=subprocess.DEVNULL)
 
         # cleanup worktree
         subprocess.run(["git", "-C", code, "worktree", "remove", wt, "--force"],

@@ -123,6 +123,22 @@ grep -q "GITHUB_TOKEN=" "$ENV_FILE" 2>/dev/null || echo "GITHUB_TOKEN=$GITHUB_TO
 # ---------- 6. Tap the shared skill hub -------------------------------------
 hermes skills tap add "$SKILLS" || true
 
+# ---------- 6b. Internet learning layer (agent-reach) -----------------------
+# Free, open-source internet for every worker: web/YouTube/Reddit/X/RSS/GitHub.
+# Zero-config channels work out of the box; login-gated ones self-configure.
+# See omni-skills/omni-internet/SKILL.md. Installed best-effort so a missing
+# network/dep never blocks the worker from coming online.
+if command -v pkg >/dev/null 2>&1 && [ -d "/data/data/com.termux" ]; then
+  pkg install -y yt-dlp nodejs 2>/dev/null || true
+fi
+if command -v pip >/dev/null 2>&1 || command -v pip3 >/dev/null 2>&1; then
+  pip install -q agent-reach 2>/dev/null \
+    || pip3 install -q agent-reach 2>/dev/null || true
+fi
+# Make the manager + workers aware the internet skill is available.
+hermes skills tap add "$SKILLS/omni-internet" 2>/dev/null || true
+echo "[omni] internet layer (agent-reach): $(command -v agent-reach >/dev/null 2>&1 && echo present || echo 'install deferred — run: pip install agent-reach')"
+
 # ---------- 7. Capability (light on phone, heavy on PC) ---------------------
 if [ "${OMNI_HEAVY:-0}" = "1" ]; then
   touch "$OMNI_DIR/capability_heavy"

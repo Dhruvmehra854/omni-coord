@@ -1,10 +1,20 @@
-"""Tests for the OMNI dashboard. Run: python test_app.py"""
+"""Tests for the ULTIMATE OMNI control dashboard.
+
+Run:  python test_app.py
+
+Covers read routes (board/agents/approvals) AND the new control routes
+(add task, approve/deny, pause/resume) — proving the dashboard is a real
+control surface, not just a viewer.
+"""
 import os
 import sys
 import json
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+# Make board.py (parent repo) importable for the dashboard under test.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import app as dashboard
 
 
@@ -13,9 +23,11 @@ def _fake_env():
     board = os.path.join(d, "board", "tasks.json")
     status = os.path.join(d, "agents", "status.json")
     approvals = os.path.join(d, "approvals")
+    control = os.path.join(d, "control")
     os.makedirs(os.path.dirname(board), exist_ok=True)
     os.makedirs(os.path.dirname(status), exist_ok=True)
     os.makedirs(approvals, exist_ok=True)
+    os.makedirs(control, exist_ok=True)
     json.dump({"tasks": [
         {"id": "t1", "title": "x", "status": "done", "assigned_to": "phone-1",
          "acceptance": "works"},
@@ -28,6 +40,8 @@ def _fake_env():
     dashboard.COORD = d
     dashboard.BOARD_P = board
     dashboard.STATUS_P = status
+    dashboard.APPROVALS_DIR = approvals
+    dashboard.CONTROL_P = os.path.join(control, "paused.json")
     return d
 
 
@@ -62,8 +76,57 @@ def test_index_renders():
     c = dashboard.app.test_client()
     r = c.get("/")
     assert r.status_code == 200
+    # SPA shell loads with brand + control affordances. Live data is fetched
+    # client-side via /api/* (covered by the route tests above).
     assert b"ULTIMATE OMNI" in r.data
-    assert b"phone-1" in r.data
+    assert b"/api/agents" in r.data
+    assert b"New Task" in r.data
+
+
+def test_add_task_via_api():
+    d = _fake_env()
+    c = dashboard.app.test_client()
+    r = c.post("/api/task", json={"title": "real work", "priority": 2})
+    assert r.status_code == 200
+    assert r.get_json()["ok"] is True
+    # board persisted the new task
+    board = json.load(open(dashboard.BOARD_P))
+    assert any(t["title"] == "real work" for t in board["tasks"])
+    assert board["tasks"][-1]["status"] == "todo"
+
+
+def test_add_task_rejects_empty():
+    _fake_env()
+    c = dashboard.app.test_client()
+    r = c.post("/api/task", json={"title": ""})
+    assert r.status_code == 400
+
+
+def test_approval_approve():
+    _fake_env()
+    c = dashboard.app.test_client()
+    r = c.post("/api/approval", json={"agent": "phone-2", "decision": "approve"})
+    assert r.status_code == 200 and r.get_json()["ok"]
+    d = json.load(open(os.path.join(dashboard.APPROVALS_DIR, "phone-2.json")))
+    assert d["decision"] == "approved"
+
+
+def test_approval_deny():
+    _fake_env()
+    c = dashboard.app.test_client()
+    r = c.post("/api/approval", json={"agent": "phone-2", "decision": "deny"})
+    assert r.status_code == 200
+    d = json.load(open(os.path.join(dashboard.APPROVALS_DIR, "phone-2.json")))
+    assert d["decision"] == "denied"
+
+
+def test_pause_resume_agent():
+    _fake_env()
+    c = dashboard.app.test_client()
+    r = c.post("/api/agent/phone-1/pause")
+    assert r.get_json()["ok"] and "phone-1" in r.get_json()["paused"]
+    r2 = c.post("/api/agent/phone-1/resume")
+    assert r2.get_json()["ok"] and "phone-1" not in r2.get_json()["paused"]
 
 
 if __name__ == "__main__":
@@ -71,7 +134,10 @@ if __name__ == "__main__":
     passed = 0
     for t in tests:
         try:
-            t(); print("PASS", t.__name__); passed += 1
+            t()
+            print("PASS", t.__name__)
+            passed += 1
         except Exception as e:
-            print("FAIL", t.__name__, "->", repr(e)); raise
+            print("FAIL", t.__name__, "->", repr(e))
+            raise
     print(f"\n{passed}/{len(tests)} passed")
