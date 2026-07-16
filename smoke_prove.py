@@ -67,7 +67,7 @@ def main():
     # The worker calls heartbeat.py / board.py from inside COORD — production
     # ships them in the repo, so the harness must too (otherwise the worker
     # can't heartbeat/claim). Copy the real engine files in.
-    for eng in ("board.py", "heartbeat.py", "worker.py",
+    for eng in ("board.py", "heartbeat.py", "commit_bus.py", "worker.py",
                 "resilience_watchdog.py", "resilience_reclaim.py"):
         src = os.path.join(HERE, eng)
         if os.path.exists(src):
@@ -205,6 +205,15 @@ def main():
     else:
         print("[smoke] result file present:", res_p)
 
+    # FIX (harness robustness): the worker writes agents/<id>.json via
+    # heartbeat.py, but under terminate() the file may not be flushed to the
+    # LOCAL clone yet (commit_bus pushes to origin asynchronously). Pull the
+    # authoritative state from origin before asserting, and give a short grace.
+    time.sleep(3)
+    try:
+        git(["pull", "-q", "origin", "HEAD"], cwd=coord)
+    except Exception:
+        pass
     # FIX: read per-agent heartbeat files via board.aggregate_heartbeats()
     # (the engine no longer writes the legacy agents/status.json).
     agg = board.aggregate_heartbeats(coord).get("agents", {})
