@@ -12,6 +12,7 @@ import subprocess
 
 sys.path.insert(0, sys.argv[1] if len(sys.argv) > 1 else ".")
 import board
+import commit_bus
 
 
 def main():
@@ -19,15 +20,11 @@ def main():
         "OMNI_COORD", os.path.expanduser("~/.hermes/omni/coord"))
     max_silent = int(sys.argv[2]) if len(sys.argv) > 2 else 1200
     board_p = os.path.join(coord, "board", "tasks.json")
-    status_p = os.path.join(coord, "agents", "status.json")
-    heartbeats = json.load(open(status_p)).get("agents", {}) if os.path.exists(status_p) else {}
+    heartbeats = board.aggregate_heartbeats(coord).get("agents", {})
     n = board.reclaim_stale(board_p, max_age_s=max_silent, heartbeats=heartbeats)
     if n:
-        subprocess.run(["git", "-C", coord, "add", "-A"], stdout=subprocess.DEVNULL)
-        subprocess.run(["git", "-C", coord, "commit", "-m", f"reclaim {n} stale task(s)"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        subprocess.run(["git", "-C", coord, "push", "-q"], stdout=subprocess.DEVNULL)
-        print(f"reclaimed {n} task(s)")
+        # board.reclaim_stale already pushed via commit_bus; just report.
+        print("reclaimed %d task(s)" % n)
     else:
         print("nothing to reclaim")
 

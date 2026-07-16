@@ -122,16 +122,17 @@ def main():
         if "hermes-agent" not in p and "hermes/bin" not in p
     )
 
-    # 4. add a real task to the board (Manager equivalent)
+    # 4. add a real task to the board (Manager equivalent).
+    #    NOTE: board.add_task() goes through commit_bus, which already
+    #    commits + pushes the new task to origin. So we just `pull` the
+    #    authoritative state back — do NOT re-commit (that would be a no-op
+    #    and `git commit` would exit 1, failing the harness).
     sys.path.insert(0, HERE)
     import board
     tid = board.add_task(os.path.join(coord, "board", "tasks.json"),
                          "smoke: prove engine end-to-end",
                          acceptance="done.txt exists in worktree")
-    git(["add", "-A"], cwd=coord)
-    git(["commit", "-qm", "add smoke task"], cwd=coord)
-    git(["push", "-q", "origin", "HEAD"], cwd=coord)
-    print("[smoke] task added:", tid)
+    git(["pull", "-q", "origin", "HEAD"], cwd=coord)
 
     # 4b. PROVE PAUSE CONTROL CHANNEL works through the real worker.
     #     Write the agent into control/paused.json (as the dashboard would),
@@ -204,12 +205,16 @@ def main():
     else:
         print("[smoke] result file present:", res_p)
 
-    st = json.load(open(os.path.join(coord, "agents", "status.json")))
-    if agent not in st.get("agents", {}):
+    # FIX: read per-agent heartbeat files via board.aggregate_heartbeats()
+    # (the engine no longer writes the legacy agents/status.json).
+    agg = board.aggregate_heartbeats(coord).get("agents", {})
+    if agent not in agg:
         fails.append("no heartbeat for agent")
-        print("[smoke] DEBUG status.json:", json.dumps(st)[:400])
+        import os as _os
+        print("[smoke] DEBUG agents dir:",
+              _os.listdir(os.path.join(coord, "agents"))[:20])
     else:
-        print("[smoke] heartbeat:", st["agents"][agent])
+        print("[smoke] heartbeat:", agg[agent])
 
     branches = git(["branch", "-a"], cwd=origin_code).stdout
     if "feat/" + tid not in branches:

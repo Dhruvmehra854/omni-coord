@@ -62,7 +62,13 @@ def _hermes_bin():
 
 
 def _run(prompt, cwd):
-    """Execute a task via Hermes. Returns (returncode, stdout)."""
+    """Execute a task via Hermes. Returns (returncode, stdout).
+
+    If OMNI_FAKE_WORKER=1 (tests / CI), skip the real LLM and pretend success
+    so the full claim→worktree→push→result loop can be verified offline.
+    """
+    if os.environ.get("OMNI_FAKE_WORKER") == "1":
+        return 0, "FAKE WORKER OK (no LLM call)"
     try:
         r = subprocess.run(
             [_hermes_bin(), "chat", "-q", prompt, "-w"],
@@ -171,7 +177,10 @@ def main():
             subprocess.run(["git", "-C", wt, "push", "-u", "origin", task["branch"]],
                            stderr=subprocess.DEVNULL)
             board.set_status(board_path, tid, "done" if rc == 0 else "blocked")
-        with open(os.path.join(coord, "results", tid + ".md"), "w") as f:
+        # write result file (ensure dir exists — fresh worker clones may lack it)
+        res_dir = os.path.join(coord, "results")
+        os.makedirs(res_dir, exist_ok=True)
+        with open(os.path.join(res_dir, tid + ".md"), "w") as f:
             f.write(f"# {tid}: {task['title']}\n\nAgent: {agent}\nReturn: {rc}\n\n```\n{out}\n```\n")
 
         # skill-gen: if the agent authored a new SKILL.md in the shared skills
@@ -198,7 +207,8 @@ def main():
         # cleanup worktree
         subprocess.run(["git", "-C", code, "worktree", "remove", wt, "--force"],
                        stderr=subprocess.DEVNULL)
-        time.sleep(10)
+        # pause between tasks (override with OMNI_WORKER_SLEEP for tests/CI)
+        time.sleep(int(os.environ.get("OMNI_WORKER_SLEEP", "10")))
 
 
 if __name__ == "__main__":

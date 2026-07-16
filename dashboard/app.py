@@ -61,9 +61,12 @@ def _require_token():
     return jsonify({"ok": False, "error": "missing or invalid token"}), 401
 
 BOARD_P = os.path.join(COORD, "board", "tasks.json")
-STATUS_P = os.path.join(COORD, "agents", "status.json")
 APPROVALS_DIR = os.path.join(COORD, "approvals")
 RESULTS_DIR = os.path.join(COORD, "results")
+
+# Status: each device writes its OWN agents/<agent_id>.json (per-agent files,
+# so 8 phones never clobber each other). aggregate_heartbeats() unions them.
+AGENTS = board_mod.aggregate_heartbeats(COORD).get("agents", {})
 
 # Status files the worker writes. The dashboard injects pause requests into a
 # control channel the workers poll. No network call to the phone — git is the bus.
@@ -115,11 +118,9 @@ def api_board():
 
 @app.route("/api/agents")
 def api_agents():
-    agents = _read(STATUS_P, {"agents": {}}).get("agents", {})
+    # Aggregate per-agent heartbeat files (each phone owns its own file).
+    agents = board_mod.aggregate_heartbeats(COORD).get("agents", {})
     paused = _ensure_control().get("paused", [])
-    for a in agents.values():
-        a["paused"] = (a.get("id") or a.get("name")) in paused if False else False
-    # mark paused via id match
     for aid in paused:
         if aid in agents:
             agents[aid]["paused"] = True

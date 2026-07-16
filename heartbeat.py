@@ -3,40 +3,35 @@
 Usage: python heartbeat.py AGENT_ID STATE COORD
   AGENT_ID : unique per device (hostname + random)
   STATE    : idle | working:<taskid> | crash
-  COORD    : path to omni-coord clone (contains agents/status.json)
-Commits + pushes the heartbeat so the Manager (and dashboard) see it.
+  COORD    : path to omni-coord clone (contains agents/<agent_id>.json)
+
+Each device writes its OWN agents/<agent_id>.json so two devices never
+overwrite each other's heartbeat (the old single agents/status.json caused
+push wars across 8 phones). The file is committed+pushed through commit_bus.
 """
 import sys
 import os
 import time
 import json
-import subprocess
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import commit_bus
 
 
 def _write(coord, agent, state):
-    p = os.path.join(coord, "agents", "status.json")
-    data = json.load(open(p)) if os.path.exists(p) else {"agents": {}}
-    data.setdefault("agents", {})
-    data["agents"][agent] = {
+    agents_dir = os.path.join(coord, "agents")
+    os.makedirs(agents_dir, exist_ok=True)
+    p = os.path.join(agents_dir, agent + ".json")
+    data = {
         "state": state,
         "ts": time.time(),
         "capability": "heavy" if os.path.exists(
             os.path.expanduser("~/.hermes/omni/capability_heavy")) else "light",
     }
-    os.makedirs(os.path.dirname(p), exist_ok=True)
     tmp = p + ".tmp"
     with open(tmp, "w") as f:
         json.dump(data, f, indent=2)
-    os.replace(tmp, p)
-
-
-def _push(coord, agent):
-    subprocess.run(["git", "-C", coord, "add", "-A"],
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    subprocess.run(["git", "-C", coord, "commit", "-m", "hb " + agent],
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    subprocess.run(["git", "-C", coord, "push", "-q"],
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    os.replace(tmp, p)  # atomic; this device owns this file
 
 
 if __name__ == "__main__":
@@ -44,5 +39,10 @@ if __name__ == "__main__":
         print("usage: heartbeat.py AGENT_ID STATE COORD")
         sys.exit(2)
     agent, state, coord = sys.argv[1], sys.argv[2], sys.argv[3]
-    _write(coord, agent, state)
-    _push(coord, agent)
+    # write the file locally first, then push it via the bus
+    try:
+        _write(coord, agent, state)
+        commit_bus.commit_bus(coord, lambda: True, "hb %s" % agent)
+    except Exception as e:
+        # heartbeat is best-effort: never crash the worker over it
+        sys.stderr.write("heartbeat push failed: %r\n" % e)
