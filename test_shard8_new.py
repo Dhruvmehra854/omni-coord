@@ -89,8 +89,10 @@ def test_device_sh():
     check("device_add_provisioning", st["state"] == "provisioning"
           and st["capability"] == "light")
     check("device_add_prints_install",
-          "install.sh" in out.stdout and "GITHUB_TOKEN=" in out.stdout
-          and "OMNI_AGENT_NAME=phone-9" in out.stdout)
+          "install.sh" in out.stdout
+          and "GITHUB_TOKEN=" in out.stdout
+          and "LLM_KEY=" in out.stdout
+          and "bash -c" in out.stdout)
 
     out = subprocess.run(["bash", script, "add", "pc-1", "heavy"],
                          capture_output=True, text=True,

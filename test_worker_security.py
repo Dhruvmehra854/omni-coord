@@ -11,8 +11,16 @@ sys.path.insert(0, HERE)
 
 
 def git(args, cwd, env):
-    return subprocess.run(["git"] + args, cwd=cwd, env=env,
-                          capture_output=True, text=True, check=True)
+    r = subprocess.run(["git"] + args, cwd=cwd, env=env,
+                       capture_output=True, text=True)
+    # A bare `git commit` with nothing staged returns exit 1 ("nothing to
+    # commit"). board.py's commit_bus already commits task mutations, so the
+    # harness's own follow-up commit is frequently a no-op — tolerate that
+    # instead of hard-failing the whole test.
+    if r.returncode not in (0, 1):
+        raise subprocess.CalledProcessError(r.returncode, r.args,
+                                            output=r.stdout, stderr=r.stderr)
+    return r
 
 
 def main():
@@ -22,7 +30,7 @@ def main():
     env["GIT_AUTHOR_EMAIL"]=env["GIT_COMMITTER_EMAIL"]="s@local"
     env["HOME"]=root
     origin=os.path.join(root,"oc.git"); coord=os.path.join(root,"coord"); code=os.path.join(root,"code")
-    git(["init","-q","--bare",origin],cwd=None,env=env)
+    git(["init","-q","--bare","-b","main",origin],cwd=None,env=env)
     git(["clone","-q",origin,coord],cwd=None,env=env)
     git(["clone","-q",origin,code],cwd=None,env=env)
     for s in ("board","agents","control","results","approvals"):
@@ -32,7 +40,6 @@ def main():
     for e in ("board.py","heartbeat.py","worker.py","guard.py"):
         shutil.copy(os.path.join(HERE,e),os.path.join(coord,e))
     # a code repo with content so worktree add works
-    git(["checkout","-q","-b","main"],cwd=code,env=env)
     open(os.path.join(code,"README.md"),"w").write("# x\n")
     git(["add","-A"],cwd=code,env=env); git(["commit","-qm","init"],cwd=code,env=env)
     git(["push","-q","-u","origin","HEAD"],cwd=code,env=env)
@@ -42,7 +49,12 @@ def main():
     import board as bmod
     tid = bmod.add_task(os.path.join(coord,"board","tasks.json"),
                         "please rm -rf the temp dir and reset", acceptance="n/a")
-    git(["add","-A"],cwd=coord,env=env); git(["commit","-qm","t"],cwd=coord,env=env)
+    # board.add_task now commits (and pushes) through commit_bus when coord is a
+    # real git repo, so a follow-up commit may have nothing to stage. Only commit
+    # if the tree is actually dirty, otherwise `git commit` fails and aborts the
+    # whole test via check=True.
+    if git(["status","--porcelain"],cwd=coord,env=env).stdout.strip():
+        git(["add","-A"],cwd=coord,env=env); git(["commit","-qm","t"],cwd=coord,env=env)
     git(["push","-q","origin","HEAD"],cwd=coord,env=env)
 
     # stub hermes: would write a destructive command into the result
