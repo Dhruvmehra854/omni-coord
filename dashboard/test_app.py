@@ -153,8 +153,7 @@ def test_pause_resume_agent():
 def test_agent_log_route():
     d = _fake_env()
     c = dashboard.app.test_client()
-    # seed an agent heartbeat file with a log + last_task (what a real worker
-    # may append to its per-agent file)
+    # seed an agent heartbeat file with a last_task + a worker-appended log[] list
     agent_file = os.path.join(d, "agents", "phone-1.json")
     data = json.load(open(agent_file))
     data["last_task"] = "t1"
@@ -166,10 +165,16 @@ def test_agent_log_route():
     r = c.get("/api/agents/phone-1/log")
     assert r.status_code == 200
     j = r.get_json()
-    assert j["exists"] and j["last_task"] == "t1"
-    # missing agent -> 404 with empty log (drawer degrades gracefully)
+    # top-level contract used by the drawer
+    assert j["ok"] and j["exists"] and j["aid"] == "phone-1"
+    assert j["last_task"] == "t1"
+    # the heartbeat record (and any worker-appended log[] list) is carried through
+    assert isinstance(j["log"], dict) and j["log"]["last_task"] == "t1"
+    assert j["log"]["log"][0]["msg"] == "claimed t1"
+    # missing agent -> 404 with exists=False + empty log (drawer degrades gracefully)
     r2 = c.get("/api/agents/nope/log")
     assert r2.status_code == 404
+    assert r2.get_json()["exists"] is False
     assert r2.get_json()["log"] == []
 
 
