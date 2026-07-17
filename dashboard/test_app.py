@@ -26,11 +26,10 @@ TOKEN = "test-token-123"
 def _fake_env():
     d = tempfile.mkdtemp(prefix="omni_dash_")
     board = os.path.join(d, "board", "tasks.json")
-    status = os.path.join(d, "agents", "status.json")
     approvals = os.path.join(d, "approvals")
     control = os.path.join(d, "control")
     os.makedirs(os.path.dirname(board), exist_ok=True)
-    os.makedirs(os.path.dirname(status), exist_ok=True)
+    os.makedirs(os.path.join(d, "agents"), exist_ok=True)
     os.makedirs(approvals, exist_ok=True)
     os.makedirs(control, exist_ok=True)
     json.dump({"tasks": [
@@ -38,13 +37,15 @@ def _fake_env():
          "acceptance": "works"},
         {"id": "t2", "title": "y", "status": "claimed", "assigned_to": "phone-2"},
     ]}, open(board, "w"))
-    json.dump({"agents": {"phone-1": {"state": "idle", "ts": 1000.0,
-            "capability": "light"}}}, open(status, "w"))
+    # FIX: write a per-agent heartbeat file (agents/phone-1.json), which is
+    # what heartbeat.py actually produces and what aggregate_heartbeats() reads.
+    # The legacy single agents/status.json is no longer used by the engine.
+    json.dump({"state": "idle", "ts": 1000.0, "capability": "light"},
+              open(os.path.join(d, "agents", "phone-1.json"), "w"))
     json.dump({"task": "t2", "cmd": "rm -rf /x", "decision": None},
               open(os.path.join(approvals, "phone-2.json"), "w"))
     dashboard.COORD = d
     dashboard.BOARD_P = board
-    dashboard.STATUS_P = status
     dashboard.APPROVALS_DIR = approvals
     dashboard.CONTROL_P = os.path.join(control, "paused.json")
     return d
