@@ -156,7 +156,7 @@ malicious skill to the whole fleet:
    # then for real (commit + push) as a cron:
    python curate.py
    ```
-   Env: `OMNI_COORD` (bus path, default: script dir), `OMNI_SKILLS` (hub clone,
+   Env: `OMNI_COORD` (bus path, default: script dir), `OMNI_SKILLS_REPO` (hub clone,
    default: `~/.hermes/skills-hub`).
 4. **Pull** — each worker's loop does `git -C "$OMNI_SKILLS" pull -q` before a
    cycle, so the promoted skill lands everywhere. Nothing is live until step 3
