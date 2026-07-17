@@ -176,13 +176,13 @@ cat > "$HOME/.termux/boot/start-omni.sh" <<EOF
 #!/data/data/com.termux/files/usr/bin/bash
 termux-wake-lock
 sleep 15
-nohup bash "\$HERMES_HOME/omni/worker-loop.sh" >> "\$HERMES_HOME/omni/worker.log" 2>&1 &
+${OMNI_AGENT_NAME:+OMNI_AGENT_NAME="$OMNI_AGENT_NAME"} nohup bash "\$HERMES_HOME/omni/worker-loop.sh" >> "\$HERMES_HOME/omni/worker.log" 2>&1 &
 EOF
 chmod +x "$HOME/.termux/boot/start-omni.sh"
 
 # ---------- 9. Start the worker NOW (so it's live immediately) --------------
 echo "[omni] starting worker loop..."
-nohup bash "$COORD/worker-loop.sh" >> "$OMNI_DIR/worker.log" 2>&1 &
+${OMNI_AGENT_NAME:+OMNI_AGENT_NAME="$OMNI_AGENT_NAME"} nohup bash "$COORD/worker-loop.sh" >> "$OMNI_DIR/worker.log" 2>&1 &
 sleep 4
 if pgrep -f "worker-loop.sh" >/dev/null; then
   echo "[omni] ✅ WORKER ONLINE. It will heartbeat to the board and claim tasks."

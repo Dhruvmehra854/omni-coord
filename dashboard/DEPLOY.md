@@ -1,109 +1,99 @@
-# ULTIMATE OMNI — Dashboard Deployment
+# ULTIMATE OMNI — Dashboard Deploy
 
-The control dashboard (`dashboard/app.py`, Flask) is a **privileged control surface**:
-it can add tasks, approve/deny destructive commands a worker raised, and
-pause/resume agents. Treat its deployment like you would an SSH port — never
-expose it to the open internet without the protections below.
+The control dashboard (`app.py`) serves on `http://0.0.0.0:8080` and is
+**token-gated**: every mutating route (add task, approve/deny, pause/resume)
+requires `OMNI_DASHBOARD_TOKEN` in the `X-OMNI-Token` header or `?token=`.
+Read-only routes stay open so you can view status without the token.
 
-## 1. Local / LAN (simplest, fine for a trusted network)
+This doc covers the two ways to make the dashboard reachable from anywhere:
+a free **Cloudflare Tunnel** (recommended) and a bare port-forward (not advised).
+
+## 0. Prereqs
 
 ```bash
 cd omni-coord/dashboard
 pip install flask
-OMNI_COORD=~/.hermes/omni/coord \
-OMNI_DASHBOARD_TOKEN=$(python -c "import secrets;print(secrets.token_hex(24))") \
-  python app.py          # serves http://0.0.0.0:8080
+# a long random token — generate once and keep it secret
+export OMNI_DASHBOARD_TOKEN=$(python -c "import secrets;print(secrets.token_hex(24))")
+# where the coord bus lives:
+export OMNI_COORD=~/.hermes/omni/coord
 ```
 
-Open `http://<this-host>:8080` from any device on the same network.
-
-> The token is **required**. If `OMNI_DASHBOARD_TOKEN` is unset the dashboard
-> refuses to start (fail-closed) instead of serving an open control panel.
-
-## 2. Anywhere access — Cloudflare Tunnel (free, ~1 command)
-
-Do **NOT** forward port 8080 through your router. Use a Cloudflare Tunnel so
-the dashboard is reachable from anywhere without punching a hole in your firewall
-and without the raw port ever being public:
+Run locally first to confirm it boots:
 
 ```bash
-# on the machine running the dashboard:
+python app.py                      # http://localhost:8080
+```
+
+## 1. Cloudflare Tunnel (free, recommended) — one liner
+
+Install `cloudflared` (https://developers.cloudflare.com/cloudflare-one/
+connections/connect-networks/downloads/), then expose the dashboard:
+
+```bash
 cloudflared tunnel --url http://localhost:8080
-# -> prints a https://<random>.trycloudflare.com URL you can open from any phone
 ```
 
-For a **stable** URL (not the rotating `trycloudflare.com` one), authenticate
-once and create a named tunnel:
+It prints a `https://<random>.trycloudflare.com` URL. Open it in any browser,
+anywhere — no firewall/port changes needed. For a **stable** URL (free), create
+a named tunnel once:
 
 ```bash
-cloudflared tunnel login
-cloudflared tunnel create omni-dash
-cloudflared tunnel route dns omni-dash dash.example.com
+cloudflared tunnel login                       # browser auth (one time)
+cloudflared tunnel create omni-dash           # one time
+cloudflared tunnel route dns omni-dash dash.<your-domain>   # optional, needs a domain
 cloudflared tunnel run --url http://localhost:8080 omni-dash
 ```
 
-## 3. SECURITY — the token rides in the header, never the URL
+## 2. SECURITY — carry the token in a HEADER, never the URL
 
-The dashboard's token is a **shared secret, not a per-user credential**. The
-important rule: **carry it in the `X-OMNI-Token` request header (or `?token=`
-query param), and keep it OUT of the tunnel URL / logs.**
+> ⚠️ The tunnel URL is public. Anyone who reaches it can **view** the board.
+> Mutating actions (dispatch tasks, approve destructive commands, pause agents)
+> still require the token — but only if you keep it out of the URL.
 
-Why this matters:
-- A Cloudflare Tunnel URL (`https://dash.example.com`) is just a network
-  path. It does **NOT** authenticate anyone. The dashboard still demands the
-  token on every mutating (POST) request.
-- If you ever bake the token into a bookmarkable URL
-  (`https://dash.example.com/?token=SECRET`), it can leak into:
-  - Cloudflare/Tunnel access logs,
-  - your shell history / browser history,
-  - any proxy or uptime-monitor between you and the tunnel.
+**Do this (safe):** send the token as a header from your client / browser
+extension / curl:
 
-**Correct pattern (token in header):**
-```
-GET  /            → no token needed (read-only UI shell)
-GET  /api/board  → no token needed (read-only)
-POST /api/task    → MUST carry  X-OMNI-Token: <token>   (else 401)
-POST /api/approval→ MUST carry  X-OMNI-Token: <token>   (else 401)
-POST /api/agent/<id>/<pause|resume> → MUST carry X-OMNI-Token: <token>
+```bash
+curl -H "X-OMNI-Token: $OMNI_DASHBOARD_TOKEN" \
+     -X POST http://localhost:8080/api/task \
+     -H 'Content-Type: application/json' \
+     -d '{"title":"real work","priority":2}'
 ```
 
-The matching server-side gate (in `dashboard/app.py`):
-```python
-@app.before_request
-def _require_token():
-    if request.method == "GET":
-        return None                      # read-only routes stay open
-    tok = request.headers.get("X-OMNI-Token") or request.args.get("token") or ""
-    if tok and tok == DASHBOARD_TOKEN:
-        return None
-    return jsonify({"ok": False, "error": "missing or invalid token"}), 401
+**Do NOT do this (leaks into Cloudflare + browser logs):**
+
+```bash
+curl "http://localhost:8080/api/task?token=$OMNI_DASHBOARD_TOKEN" ...   # ❌
 ```
 
-### Hardening checklist
-- [ ] `OMNI_DASHBOARD_TOKEN` is a long random value (≥24 bytes of entropy),
-      generated per deployment, **not** committed to git.
-- [ ] The token is sent via `X-OMNI-Token` header / `?token=` only — never
-      embedded in the host part of a URL.
-- [ ] The tunnel URL is treated as untrusted transport; the token is the only
-      thing that authorizes a write.
-- [ ] If you must log requests, **redact** the `X-OMNI-Token` header and the
-      `?token=` query before writing to any log.
-- [ ] Prefer a named tunnel + `cloudflared access` (Cloudflare Access) in front
-      if multiple humans use the dashboard — that adds an identity layer on top of
-      the shared token.
+Reasons:
+- The `?token=` form lands in Cloudflare request logs, your shell history, and
+  any proxy access logs. The `X-OMNI-Token` header does not.
+- If you must let a non-technical operator click buttons in the UI, the dashboard
+  JS must read the token from a safe place (a `localStorage` value the operator
+  pastes once) and attach it as the header on every POST — never bake it into the
+  served HTML or the tunnel URL.
+- Treat `OMNI_DASHBOARD_TOKEN` like a password: store it in an env file
+  (`chmod 600`) or a secrets manager, not in the repo or in chat.
 
-## 4. Reverse-proxy note (nginx / caddy)
+### Hardening extras
+- Run the dashboard behind the tunnel only; do **not** also open port 8080 to
+  `0.0.0.0/0` on the host firewall. The tunnel is the single ingress.
+- Use a **named tunnel + Cloudflare Access** to add a login wall (Google/GitHub
+  SSO) in front of the whole dashboard, so even read access is gated.
+- Rotate the token if it ever leaks; restart `app.py` with the new value.
 
-If you terminate TLS with a proxy instead of cloudflared, forward the header
-through so the dashboard can read it:
+## 3. Bare port-forward (NOT recommended)
 
-```nginx
-location / {
-    proxy_pass http://127.0.0.1:8080;
-    proxy_set_header X-OMNI-Token $http_x_omni_token;  # pass header through
-    proxy_set_header Host $host;
-}
+Only if you have a static IP + can lock it down. Exposing `:8080` directly to the
+internet without the tunnel is discouraged — the token gate is the only
+protection and brute-force/`?token=` leakage become real risks. If you must:
+
+```bash
+# router: forward 8080 -> this host, source-restricted to your IP
+python app.py
 ```
 
-The dashboard binds `0.0.0.0:8080` by default; bind to `127.0.0.1` if the
-proxy is the only entry point.
+Prefer the tunnel. It is free, needs no open ports, and keeps the token in a
+header where it belongs.

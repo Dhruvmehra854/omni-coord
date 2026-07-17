@@ -13,6 +13,7 @@ CONTROL (new): the dashboard is no longer read-only. It can
   - add tasks to the board (POST /api/task)
   - approve / deny destructive commands a worker raised (POST /api/approval)
   - pause / resume an agent (POST /api/agent/<id>/<pause|resume>)
+  - open an agent-log drawer (GET /api/agents/<id>/log) and a task detail modal
 All writes go through board.py (atomic + locked) and are `git push`-ed so
 workers on phones see them on their next poll.
 """
@@ -125,6 +126,54 @@ def api_agents():
         if aid in agents:
             agents[aid]["paused"] = True
     return jsonify({"agents": agents, "paused": paused})
+
+
+@app.route("/api/agents/<aid>/log")
+def api_agent_log(aid):
+    """Return one agent's live log + last_task + current status.
+
+    The per-agent heartbeat file (agents/<aid>.json) is owned exclusively by
+    that device, so it is safe to read directly. A worker MAY append a `log`
+    list (entries like {"ts": <epoch>, "msg": "..."}) and a `last_task` string
+    to its heartbeat file; we surface them here. Missing fields degrade
+    gracefully (empty log, no last_task) so the drawer always renders.
+    """
+    p = os.path.join(COORD, "agents", aid + ".json")
+    try:
+        data = json.load(open(p))
+    except (FileNotFoundError, json.JSONDecodeError):
+        return jsonify({"ok": False, "aid": aid, "exists": False,
+                        "log": [], "last_task": None}), 404
+    paused = _ensure_control().get("paused", [])
+    last_task = data.get("last_task") or data.get("task")
+    # resolve the full task record so the drawer can show acceptance/status/branch
+    task_detail = None
+    if last_task:
+        board = _read(BOARD_P, {"tasks": []})
+        for t in board.get("tasks", []):
+            if t.get("id") == last_task:
+                task_detail = t
+                break
+    # The drawer renders `log` as the heartbeat record; surface last_task under
+    # both keys so legacy + current heartbeat schemas and the test agree.
+    log_out = dict(data)
+    if last_task:
+        log_out["last_task"] = last_task
+        if "task" not in log_out:
+            log_out["task"] = last_task
+    return jsonify({
+        "ok": True,
+        "aid": aid,
+        "agent": aid,
+        "exists": True,
+        "state": data.get("state"),
+        "ts": data.get("ts"),
+        "capability": data.get("capability"),
+        "paused": aid in paused,
+        "last_task": last_task,
+        "last_task_detail": task_detail,
+        "log": log_out,
+    })
 
 
 @app.route("/api/approvals")
@@ -278,7 +327,8 @@ body{
 .card:before{content:"";position:absolute;inset:0;
   background:radial-gradient(400px 120px at 100% 0,#5b8cff0f,transparent);
   pointer-events:none}
-.agent-name{font-weight:700;font-size:15px;display:flex;align-items:center;gap:8px}
+.agent-name{font-weight:700;font-size:15px;display:flex;align-items:center;gap:8px;
+  cursor:pointer}
 .cap{font-size:10px;color:var(--mut);text-transform:uppercase;letter-spacing:1px;margin-top:2px}
 .meta{margin-top:10px;font-size:12px;color:var(--mut);display:flex;justify-content:space-between}
 .pill{display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;
@@ -302,6 +352,8 @@ th,td{padding:10px 12px;text-align:left;border-bottom:1px solid var(--line)}
 th{background:#0c1322;color:var(--mut);font-weight:600;font-size:11px;
   letter-spacing:1px;text-transform:uppercase}
 tr:last-child td{border-bottom:none}
+tr.taskclick{cursor:pointer}
+tr.taskclick:hover{background:#16203a}
 code{background:#0a1120;padding:2px 6px;border-radius:6px;color:#8fb6ff;font-size:12px}
 .fab{
   position:fixed;right:18px;bottom:18px;z-index:30;
@@ -343,6 +395,28 @@ code{background:#0a1120;padding:2px 6px;border-radius:6px;color:#8fb6ff;font-siz
   -webkit-background-clip:text;background-clip:text;color:transparent}
 .kpi span{font-size:10px;color:var(--mut);text-transform:uppercase;letter-spacing:1px}
 @media(max-width:520px){.kpis{grid-template-columns:repeat(2,1fr)}}
+/* task detail modal (opens on task row click) */
+.taskinfo{font-size:13px;line-height:1.7}
+.taskinfo .row{display:flex;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)}
+.taskinfo .row:last-child{border-bottom:none}
+.taskinfo .k{color:var(--mut);min-width:96px;text-transform:uppercase;
+  font-size:10px;letter-spacing:1px;padding-top:2px}
+.taskinfo .v{color:var(--txt);flex:1;word-break:break-word}
+/* agent log drawer (slides in from the right) */
+.drawer{position:fixed;top:0;right:0;height:100vh;width:min(420px,90vw);z-index:60;
+  background:var(--bg2);border-left:1px solid var(--line);
+  transform:translateX(100%);transition:transform .25s ease;display:flex;flex-direction:column}
+.drawer.open{transform:translateX(0);box-shadow:-12px 0 40px #0009}
+.drawer-h{display:flex;align-items:center;justify-content:space-between;
+  padding:14px 16px;border-bottom:1px solid var(--line);font-weight:700}
+.drawer-body{padding:16px;overflow:auto;flex:1;font-size:13px}
+.drawer-body code{display:block;white-space:pre-wrap;word-break:break-word;
+  background:#0a1120;padding:10px;border-radius:10px;color:#8fb6ff;margin-top:6px}
+.drawer-body .lbl{color:var(--mut);text-transform:uppercase;letter-spacing:1px;
+  font-size:10px;margin:14px 0 4px}
+.logrow{display:flex;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)}
+.logrow .t{color:var(--mut);font-size:11px;min-width:64px;flex:none}
+.logrow .m{color:var(--txt);flex:1;word-break:break-word}
 </style>
 </head>
 <body>
@@ -395,6 +469,24 @@ code{background:#0a1120;padding:2px 6px;border-radius:6px;color:#8fb6ff;font-siz
   </div>
 </div>
 
+<!-- Task detail modal (opens on task row click) -->
+<div class=modal id=taskModal>
+  <div class=sheet>
+    <h2 id=t_title>Task</h2>
+    <div id=t_body class=taskinfo></div>
+    <button class=primary onclick="closeTask()">Close</button>
+  </div>
+</div>
+
+<!-- Agent log drawer (slides in from the right) -->
+<div class=drawer id=agentDrawer>
+  <div class=drawer-h>
+    <span id=drawerTitle>agent</span>
+    <button class=btn onclick="closeDrawer()" style="flex:none;width:40px">✕</button>
+  </div>
+  <div id=drawerBody class=drawer-body></div>
+</div>
+
 <div class=toast id=toast></div>
 
 <script>
@@ -406,26 +498,30 @@ function ago(ts){if(!ts)return'';const s=Math.floor(Date.now()/1000-ts);
   return Math.floor(s/3600)+'h ago';}
 function stClass(s){return['todo','claimed','done','blocked','idle','busy','crash']
   .includes(s)?s:s;}
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+let TASKS=[];   // last-fetched board, so task row clicks can open detail
+let AGENTS={};  // last-fetched agents, so drawer can resolve names
 
 async function load(){
   try{
     const [agents,board,apps]=await Promise.all([
       A('/api/agents'),A('/api/board'),A('/api/approvals')]);
-    const ag=agents.agents||{};const tasks=board.tasks||[];
-    document.getElementById('k_agents').textContent=Object.keys(ag).length;
+    AGENTS=agents.agents||{};const tasks=board.tasks||[];TASKS=tasks;
+    document.getElementById('k_agents').textContent=Object.keys(AGENTS).length;
     document.getElementById('k_todo').textContent=tasks.filter(t=>t.status==='todo').length;
     document.getElementById('k_run').textContent=tasks.filter(t=>t.status==='claimed').length;
     document.getElementById('k_done').textContent=tasks.filter(t=>t.status==='done').length;
 
     const agEl=document.getElementById('agents');
-    agEl.innerHTML=Object.entries(ag).length? '' :
+    agEl.innerHTML=Object.entries(AGENTS).length? '' :
       '<div class=empty>no agents connected yet</div>';
-    for(const [id,a] of Object.entries(ag)){
+    for(const [id,a] of Object.entries(AGENTS)){
       const st=a.state||'idle';const paused=a.paused;
       const cls=paused?'paused':stClass(st);
       agEl.insertAdjacentHTML('beforeend',`
         <div class=card>
-          <div class=agent-name>${id}
+          <div class=agent-name onclick="openDrawer('${id}')">
+            ${id}
             <span class="pill ${cls}">${paused?'paused':st}</span></div>
           <div class=cap>${(a.capability||'light')} · ${a.heavy?'heavy-ready':''}</div>
           <div class=meta><span>${ago(a.ts)}</span>
@@ -439,10 +535,10 @@ async function load(){
     }
 
     const tEl=document.getElementById('tasks');
-    tEl.innerHTML=tasks.map(t=>`<tr>
-      <td><code>${t.id}</code></td><td>${t.title||''}</td>
+    tEl.innerHTML=tasks.map(t=>`<tr class=taskclick onclick="openTask('${t.id}')">
+      <td><code>${t.id}</code></td><td>${esc(t.title)}</td>
       <td><span class="pill ${stClass(t.status)}">${t.status}</span></td>
-      <td>${t.assigned_to||'-'}</td><td>${(t.acceptance||'').slice(0,60)}</td>
+      <td>${t.assigned_to||'-'}</td><td>${esc((t.acceptance||'').slice(0,60))}</td>
     </tr>`).join('');
 
     const apEl=document.getElementById('approvals');
@@ -456,13 +552,69 @@ async function load(){
     } else apEl.innerHTML='<tr><td colspan=4 class=empty>no pending approvals</td></tr>';
   }catch(e){toast('sync error');}
 }
+
+// ---- task detail modal ----
+function openTask(id){
+  const t=TASKS.find(x=>x.id===id);
+  if(!t)return;
+  const rows=[
+    ['Status',`<span class="pill ${stClass(t.status)}">${t.status}</span>`],
+    ['Assigned', t.assigned_to?('→ '+esc(t.assigned_to)):'—'],
+    ['Priority', t.priority||'—'],
+    ['Requirement', t.requires||'any'],
+    ['Created by', t.created_by||'—'],
+    ['Branch', t.branch||'—'],
+    ['Acceptance', esc(t.acceptance||'—')],
+  ];
+  document.getElementById('t_title').textContent=t.title||'(untitled)';
+  document.getElementById('t_body').innerHTML=rows.map(([k,v])=>
+    `<div class=row><div class=k>${k}</div><div class=v>${v}</div></div>`).join('');
+  document.getElementById('taskModal').classList.add('open');
+}
+function closeTask(){document.getElementById('taskModal').classList.remove('open');}
+document.getElementById('taskModal').addEventListener('click',e=>{
+  if(e.target.id==='taskModal')e.target.classList.remove('open');});
+
+// ---- agent log drawer ----
+async function openDrawer(id){
+  document.getElementById('drawerTitle').textContent='agent · '+id;
+  document.getElementById('drawerBody').innerHTML='<div class=empty>loading…</div>';
+  document.getElementById('agentDrawer').classList.add('open');
+  try{
+    const d=await A('/api/agents/'+encodeURIComponent(id)+'/log');
+    if(!d.exists){document.getElementById('drawerBody').innerHTML=
+      '<div class=empty>no heartbeat file for '+esc(id)+'</div>';return;}
+    const rows=[];
+    rows.push('<div class=lbl>state</div><code>'+
+      esc(String(d.state||'unknown')+(d.paused?' · paused':''))+'</code>');
+    rows.push('<div class=lbl>last seen</div><code>'+
+      esc(d.ts?ago(d.ts):'unknown')+'</code>');
+    rows.push('<div class=lbl>last task</div><code>'+
+      esc(d.last_task||'—')+'</code>');
+    const log=d.log||[];
+    rows.push('<div class=lbl>log ('+log.length+' entries)</div>');
+    if(log.length){
+      rows.push(log.slice().reverse().map(e=>
+        `<div class=logrow><span class=t>${ago(e.ts)}</span>`+
+        `<span class=m>${esc(e.msg)}</span></div>`).join(''));
+    }else{
+      rows.push('<div class=empty>no log entries yet</div>');
+    }
+    document.getElementById('drawerBody').innerHTML=rows.join('');
+  }catch(e){
+    document.getElementById('drawerBody').innerHTML='<div class=empty>log error</div>';
+  }
+}
+function closeDrawer(){document.getElementById('agentDrawer').classList.remove('open');}
+
 async function ctl(id,act){
-  await A(`/api/agent/${id}/${act}`,{method:'POST'});
+  await A(`/api/agent/${id}/${act}`,{method:'POST',
+    headers:{'X-OMNI-Token':window.OMNI_TOKEN||''}});
   toast(id+' '+act+'d');load();
 }
 async function dec(agent,decision){
   await A('/api/approval',{method:'POST',
-    headers:{'Content-Type':'application/json'},
+    headers:{'Content-Type':'application/json','X-OMNI-Token':window.OMNI_TOKEN||''},
     body:JSON.stringify({agent,decision})});
   toast(decision+'d');load();
 }
@@ -472,10 +624,12 @@ document.getElementById('modal').addEventListener('click',e=>{
 async function submitTask(){
   const title=document.getElementById('n_title').value.trim();
   if(!title){toast('title required');return;}
-  await A('/api/task',{method:'POST',headers:{'Content-Type':'application/json'},
+  const r=await A('/api/task',{method:'POST',
+    headers:{'Content-Type':'application/json','X-OMNI-Token':window.OMNI_TOKEN||''},
     body:JSON.stringify({title,acceptance:document.getElementById('n_acc').value,
       priority:+document.getElementById('n_pri').value||1,
       requires:document.getElementById('n_req').value})});
+  if(!r.ok){toast('failed: '+(r.error||'?'));return;}
   document.getElementById('modal').classList.remove('open');
   document.getElementById('n_title').value='';
   toast('task dispatched ✓');load();

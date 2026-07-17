@@ -108,25 +108,13 @@ def _push(coord):
         pass
 
 
-def main():
-    if len(sys.argv) < 3:
-        print("usage: manager.py COORD \"<project brief>\" [--max N] [--no-push]")
-        sys.exit(2)
-    coord = sys.argv[1]
-    brief = sys.argv[2]
-    max_tasks = 5
-    do_push = True
-    if "--max" in sys.argv:
-        max_tasks = int(sys.argv[sys.argv.index("--max") + 1])
-    if "--no-push" in sys.argv:
-        do_push = False
-
+def _dispatch_brief(coord, brief, max_tasks=5, do_push=True):
+    """Decompose a brief and write tasks to the board. Shared by CLI + Telegram."""
     board_p = os.path.join(coord, "board", "tasks.json")
     tasks = _decompose(brief, max_tasks)
     if not tasks:
         print("MANAGER: no tasks parsed from model output")
-        sys.exit(1)
-
+        return []
     ids = []
     for t in tasks:
         tid = board.add_task(
@@ -136,10 +124,89 @@ def main():
         print("  + %s  %s  (pri %d%s)" % (
             tid, t["title"], t["priority"],
             ", heavy" if t["requires"] == "heavy" else ""))
-
     if do_push:
         _push(coord)
     print("MANAGER: %d task(s) on the board. Workers will claim them." % len(ids))
+    return ids
+
+
+def _tg_send(token, chat_id, text):
+    import urllib.request
+    url = "https://api.telegram.org/bot%s/sendMessage" % token
+    data = urllib.parse.urlencode({"chat_id": chat_id, "text": text}).encode()
+    try:
+        urllib.request.urlopen(url, data=data, timeout=20)
+    except Exception as e:
+        print("MANAGER: telegram send failed: %s" % e)
+
+
+def _telegram_loop(token, coord, chat_id, max_tasks=5):
+    """Poll Telegram for owner messages; dispatch briefs + answer 'status'.
+
+    Run as a background cron or nohup on the Manager device (24/7 phone or PC).
+    """
+    import time
+    import urllib.request
+    import urllib.parse
+    url = "https://api.telegram.org/bot%s/getUpdates" % token
+    offset = 0
+    print("MANAGER: Telegram listener live (chat %s)" % chat_id)
+    while True:
+        try:
+            with urllib.request.urlopen(
+                    "%s?offset=%d&timeout=30" % (url, offset), timeout=40) as r:
+                data = json.load(r)
+            for u in data.get("result", []):
+                offset = u["update_id"] + 1
+                msg = u.get("message", {})
+                if str(msg.get("chat", {}).get("id")) != str(chat_id):
+                    continue
+                text = (msg.get("text") or "").strip()
+                if text.lower() in ("status", "how many", "army?"):
+                    # resilience_watchdog prints to stdout; capture it for Telegram.
+                    out = subprocess.run(
+                        [sys.executable, os.path.join(coord, "resilience_watchdog.py"), coord],
+                        capture_output=True, text=True).stdout.strip() or "no agents yet"
+                    _tg_send(token, chat_id, "ARMY STATUS:\n" + out)
+                elif text:
+                    ids = _dispatch_brief(coord, text, max_tasks=max_tasks)
+                    _tg_send(token, chat_id,
+                             "Dispatched %d task(s): %s" % (len(ids), ", ".join(ids)))
+        except Exception as e:
+            print("MANAGER: telegram poll error: %s" % e)
+            time.sleep(10)
+
+
+def main():
+    if len(sys.argv) < 3:
+        print("usage: manager.py COORD \"<project brief>\" [--max N] [--no-push] "
+              "[--telegram --tg-token T --tg-chat C]")
+        sys.exit(2)
+    coord = sys.argv[1]
+    brief = sys.argv[2]
+    max_tasks = 5
+    do_push = True
+    telegram = "--telegram" in sys.argv
+    tg_token = tg_chat = None
+    if "--tg-token" in sys.argv:
+        tg_token = sys.argv[sys.argv.index("--tg-token") + 1]
+    if "--tg-chat" in sys.argv:
+        tg_chat = sys.argv[sys.argv.index("--tg-chat") + 1]
+    if "--max" in sys.argv:
+        max_tasks = int(sys.argv[sys.argv.index("--max") + 1])
+    if "--no-push" in sys.argv:
+        do_push = False
+
+    if telegram:
+        if not (tg_token and tg_chat):
+            print("MANAGER: --telegram requires --tg-token and --tg-chat")
+            sys.exit(2)
+        _telegram_loop(tg_token, coord, tg_chat, max_tasks=max_tasks)
+        return
+
+    ids = _dispatch_brief(coord, brief, max_tasks=max_tasks, do_push=do_push)
+    if not ids:
+        sys.exit(1)
     return ids
 
 

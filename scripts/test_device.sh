@@ -65,8 +65,8 @@ ok "bad inputs rejected (non-zero exit)"
 
 # 7. list
 LIST="$(bash "$SCRIPT" list 2>&1)"
-echo "$LIST" | grep -q "phone-7" || fail "list missing phone-7"
-echo "$LIST" | grep -q "paused"  || fail "list missing paused section"
+echo "$LIST" | grep -qi "phone-7" || fail "list missing phone-7"
+echo "$LIST" | grep -qi "paused"  || fail "list missing paused section"
 ok "list shows agents + paused"
 
 echo

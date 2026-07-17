@@ -9,8 +9,12 @@ COORD="${COORD:-$HERMES_HOME/omni/coord}"
 CODE="${CODE:-$HERMES_HOME/omni/code}"
 AGENT_FILE="$HERMES_HOME/omni/agent_id"
 
-# Unique per-device agent id (stable across reboots)
-if [ ! -f "$AGENT_FILE" ]; then
+# Unique per-device agent id (stable across reboots).
+# Prefer OMNI_AGENT_NAME if the operator pinned it (e.g. via scripts/device.sh),
+# else fall back to hostname + a short timestamp suffix.
+if [ -n "${OMNI_AGENT_NAME:-}" ]; then
+  AGENT_ID="$OMNI_AGENT_NAME"
+elif [ ! -f "$AGENT_FILE" ]; then
   mkdir -p "$(dirname "$AGENT_FILE")"
   echo "$(hostname)-$(date +%s | tail -c 6)" > "$AGENT_FILE"
 fi

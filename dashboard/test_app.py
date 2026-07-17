@@ -150,6 +150,29 @@ def test_pause_resume_agent():
     assert r2.get_json()["ok"] and "phone-1" not in r2.get_json()["paused"]
 
 
+def test_agent_log_route():
+    d = _fake_env()
+    c = dashboard.app.test_client()
+    # seed an agent heartbeat file with a log + last_task (what a real worker
+    # may append to its per-agent file)
+    agent_file = os.path.join(d, "agents", "phone-1.json")
+    data = json.load(open(agent_file))
+    data["last_task"] = "t1"
+    data["log"] = [
+        {"ts": 1000.0, "msg": "claimed t1"},
+        {"ts": 1010.0, "msg": "done t1"},
+    ]
+    json.dump(data, open(agent_file, "w"))
+    r = c.get("/api/agents/phone-1/log")
+    assert r.status_code == 200
+    j = r.get_json()
+    assert j["exists"] and j["last_task"] == "t1"
+    # missing agent -> 404 with empty log (drawer degrades gracefully)
+    r2 = c.get("/api/agents/nope/log")
+    assert r2.status_code == 404
+    assert r2.get_json()["log"] == []
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     passed = 0
