@@ -1,155 +1,207 @@
-"""ULTIMATE OMNI — relay: token-gated pub/sub bus.
+"""ULTIMATE OMNI — Relay (token-gated pub/sub bus).
 
-A tiny, dependency-light message relay that lets the Manager, dashboard, and
-phone workers exchange low-latency events without hammering the git-backed
-coord board. Think of it as a per-channel ring buffer with a REST front door.
+A tiny, dependency-light message relay that lets the distributed agent army
+pass real-time signals (task pings, handoffs, telemetry) between the Manager
+PC and the phone workers WITHOUT polling the git board.
 
-Design goals
-------------
-* **Token-gated**: every mutating (POST /pub) request must carry the relay
-  token. Missing/invalid token -> 401, never published. Read (GET /sub) is open
-  so any device can subscribe, but publishing is privileged. This mirrors the
-  dashboard's X-OMNI-Token scheme so the whole stack has one auth story.
-* **Bounded memory**: each channel keeps at most CHANNEL_CAP messages (200).
-  Oldest messages are evicted first (ring buffer). A subscriber that enters
-  after 200 messages were sent simply starts from the newest 200 — by design,
-  this is a transient event bus, not durable storage (the git board is the
-  source of truth for durable state).
-* **Zero external state**: messages live only in process memory + an optional
-  append-only JSONL log. No DB, no redis. One file, runs on the free Oracle
-  Always-Free tier (see README.md for the 1-command deploy).
-
-Routes
+Design
 ------
-  POST /pub/<chan>      body JSON {"msg": ...}   -> publish (requires token)
-  GET  /sub/<chan>      ?after=<seq>             -> list msgs in channel
-  GET  /channels        (requires token)         -> list channels + sizes
-  GET  /health                                       -> {"ok": true}
+* One Flask app, serves on 0.0.0.0:9000.
+* Channels are created on first publish. Each channel keeps a ring buffer of
+  the most recent 200 messages (oldest evicted). Configurable via --max-msgs.
+* Publish:  POST /pub/<chan>   (body = any JSON or text; `msg` field optional)
+* Subscribe: GET  /sub/<chan>  (returns the buffered messages for the channel,
+            optionally `?since=<id>` to get only newer ones; `?wait=1` does a
+            short long-poll that returns as soon as a new message arrives or
+            after `?timeout=` seconds, default 8.)
+* Security: every MUTATING request (POST /pub) MUST carry a valid token, either
+  in the `X-OMNI-Token` header or as `?token=`. Missing/invalid -> 401, no
+  message stored. Read (GET /sub) is intentionally open so a freshly-provisioned
+  phone can subscribe without first holding a token.
+* Fail-closed: if OMNI_RELAY_TOKEN is unset AND no --token given, the app
+  REFUSES to start (better an error than an open relay on 0.0.0.0).
 
-Channel names: [A-Za-z0-9._-]{1,64}. Anything else is rejected (400) so we
-never let a crafted name escape the channel namespace.
+Run (local):
+    OMNI_RELAY_TOKEN=$(python -c "import secrets;print(secrets.token_hex(16))") \
+        python relay.py
 
-Env
----
-  OMNI_RELAY_TOKEN   (REQUIRED to publish; if unset we refuse to publish)
-  OMNI_RELAY_PORT    (default 9000)
-  OMNI_RELAY_LOG     (optional path to append-only JSONL; unset = no disk log)
+Deploy (Oracle Always-Free): see relay/README.md (1 command via tmux + oci).
 
-Run:  OMNI_RELAY_TOKEN=$(python -c "import secrets;print(secrets.token_hex(16))") \\
-      python relay.py
+No other deps beyond Flask. Cross-platform (Termux/Linux/Windows dev box).
 """
+from __future__ import annotations
+
+import argparse
 import os
-import re
 import sys
-import time
-import json
 import threading
+import time
+import uuid
+from collections import deque
+from datetime import datetime, timezone
 
-from flask import Flask, request, jsonify
-
-CHANNEL_CAP = 200  # max retained msgs per channel
-CHAN_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
-
-app = Flask(__name__)
-
-RELAY_TOKEN = os.environ.get("OMNI_RELAY_TOKEN", "")
-RELAY_LOG = os.environ.get("OMNI_RELAY_LOG", "")
-
-# Channel -> list of {seq, ts, msg}. Guarded by _lock.
-_channels = {}
-_lock = threading.Lock()
-_seq = 0
+from flask import Flask, request, jsonify, Response
 
 
-def _next_seq():
-    global _seq
-    _seq += 1
-    return _seq
+# --------------------------------------------------------------------------- #
+# The bus
+# --------------------------------------------------------------------------- #
+class Channel:
+    """A single pub/sub channel: a bounded ring buffer + subscriber wakeups."""
+
+    def __init__(self, name: str, max_msgs: int):
+        self.name = name
+        self.max_msgs = max_msgs
+        self._buf: deque = deque(maxlen=max_msgs)
+        self._seq = 0
+        self._cond = threading.Condition()
+
+    def publish(self, payload) -> dict:
+        with self._cond:
+            self._seq += 1
+            msg = {
+                "id": self._seq,
+                "chan": self.name,
+                "ts": time.time(),
+                "iso": datetime.now(timezone.utc).isoformat(),
+                "data": payload,
+            }
+            self._buf.append(msg)
+            # wake any long-poll subscribers
+            self._cond.notify_all()
+            return msg
+
+    def snapshot(self, since: int = 0):
+        with self._cond:
+            return [m for m in self._buf if m["id"] > since]
+
+    def wait_for(self, since: int, timeout: float):
+        """Block until a message with id > since arrives or timeout elapses."""
+        with self._cond:
+            if any(m["id"] > since for m in self._buf):
+                return True
+            self._cond.wait(timeout=timeout)
+            return any(m["id"] > since for m in self._buf)
 
 
-def _log_to_disk(chan, seq, msg):
-    if not RELAY_LOG:
-        return
-    try:
-        with open(RELAY_LOG, "a") as f:
-            f.write(json.dumps(
-                {"chan": chan, "seq": seq, "ts": time.time(), "msg": msg}
-            ) + "\n")
-    except Exception:
-        # disk logging is best-effort; never block the bus on a bad path
-        pass
+class Relay:
+    def __init__(self, max_msgs: int = 200):
+        self.max_msgs = max_msgs
+        self._channels: dict[str, Channel] = {}
+        self._lock = threading.Lock()
+
+    def channel(self, name: str) -> Channel:
+        with self._lock:
+            ch = self._channels.get(name)
+            if ch is None:
+                ch = Channel(name, self.max_msgs)
+                self._channels[name] = ch
+            return ch
+
+    def channel_names(self):
+        with self._lock:
+            return sorted(self._channels.keys())
+
+    def stats(self):
+        with self._lock:
+            return {
+                "channels": len(self._channels),
+                "max_msgs": self.max_msgs,
+                "sizes": {n: len(c._buf) for n, c in self._channels.items()},
+            }
 
 
-@app.route("/health")
-def health():
-    return jsonify({"ok": True, "channels": len(_channels)})
+# --------------------------------------------------------------------------- #
+# App factory
+# --------------------------------------------------------------------------- #
+def create_app(relay: Relay, token: str):
+    app = Flask(__name__)
+    app.config["RELAY"] = relay
+    app.config["TOKEN"] = token
 
+    def _auth_ok() -> bool:
+        tok = request.headers.get("X-OMNI-Token") or request.args.get("token") or ""
+        return bool(tok) and tok == app.config["TOKEN"]
 
-@app.route("/channels")
-def channels():
-    tok = request.headers.get("X-OMNI-Token") or request.args.get("token") or ""
-    if not RELAY_TOKEN or tok != RELAY_TOKEN:
+    @app.before_request
+    def _guard_publish():
+        # Only POST (mutating) requires the token. GET (subscribe) is open.
+        if request.method == "GET":
+            return None
+        if _auth_ok():
+            return None
         return jsonify({"ok": False, "error": "missing or invalid token"}), 401
-    with _lock:
-        out = {c: len(msgs) for c, msgs in _channels.items()}
-    return jsonify({"ok": True, "channels": out})
 
+    @app.route("/health")
+    def health():
+        return jsonify({"ok": True, "relay": relay.stats()})
 
-@app.route("/pub/<chan>", methods=["POST"])
-def pub(chan):
-    if not CHAN_RE.match(chan):
-        return jsonify({"ok": False, "error": "invalid channel name"}), 400
-    tok = request.headers.get("X-OMNI-Token") or request.args.get("token") or ""
-    if not RELAY_TOKEN or tok != RELAY_TOKEN:
-        return jsonify({"ok": False, "error": "missing or invalid token"}), 401
-    payload = request.get_json(silent=True)
-    if not isinstance(payload, dict) or "msg" not in payload:
-        return jsonify({"ok": False, "error": "JSON body with 'msg' required"}), 400
-    msg = payload["msg"]
-    with _lock:
-        buf = _channels.setdefault(chan, [])
-        seq = _next_seq()
-        buf.append({"seq": seq, "ts": time.time(), "msg": msg})
-        # ring buffer: keep only the newest CHANNEL_CAP
-        if len(buf) > CHANNEL_CAP:
-            del buf[: len(buf) - CHANNEL_CAP]
-    _log_to_disk(chan, seq, msg)
-    return jsonify({"ok": True, "seq": seq, "chan": chan,
-                    "len": len(_channels[chan])})
-
-
-@app.route("/sub/<chan>")
-def sub(chan):
-    if not CHAN_RE.match(chan):
-        return jsonify({"ok": False, "error": "invalid channel name"}), 400
-    after = request.args.get("after")
-    with _lock:
-        buf = _channels.get(chan, [])
-        if after is not None:
-            try:
-                after = int(after)
-                out = [m for m in buf if m["seq"] > after]
-            except ValueError:
-                out = list(buf)
+    @app.route("/pub/<path:chan>", methods=["POST"])
+    def pub(chan):
+        # body: prefer JSON; fall back to raw text
+        if request.is_json:
+            body = request.get_json(silent=True) or {}
+            payload = body.get("msg", body)
         else:
-            out = list(buf)
-    return jsonify({"ok": True, "chan": chan, "len": len(out), "msgs": out})
+            raw = request.get_data(as_text=True)
+            payload = raw if raw else dict(request.args)
+        msg = relay.channel(chan).publish(payload)
+        return jsonify({"ok": True, "msg": msg})
+
+    @app.route("/sub/<path:chan>", methods=["GET"])
+    def sub(chan):
+        ch = relay.channel(chan)
+        since = int(request.args.get("since", 0) or 0)
+        wait = request.args.get("wait")
+        timeout = float(request.args.get("timeout", 8) or 8)
+
+        if wait in ("1", "true", "yes"):
+            # long-poll: block until a fresher message exists or timeout
+            ch.wait_for(since, timeout)
+
+        msgs = ch.snapshot(since)
+        # Server-Sent-Events flavour when ?stream=1 (optional, handy for curl)
+        if request.args.get("stream") == "1":
+            body = "".join(f"data: {m}\n\n" for m in msgs)
+            return Response(body, mimetype="text/event-stream")
+
+        return jsonify({"ok": True, "chan": chan, "since": since,
+                        "count": len(msgs), "messages": msgs})
+
+    @app.route("/channels", methods=["GET"])
+    def channels():
+        return jsonify({"ok": True, "channels": relay.channel_names()})
+
+    return app
 
 
-# Expose internals for the test harness (read-only inspection).
-def _debug_state():
-    with _lock:
-        return {c: list(m) for c, m in _channels.items()}
+# --------------------------------------------------------------------------- #
+# Entrypoint
+# --------------------------------------------------------------------------- #
+def main(argv=None):
+    p = argparse.ArgumentParser(description="ULTIMATE OMNI relay (token-gated pub/sub)")
+    p.add_argument("--host", default="0.0.0.0")
+    p.add_argument("--port", type=int, default=9000)
+    p.add_argument("--token", default=os.environ.get("OMNI_RELAY_TOKEN", ""),
+                   help="shared secret for publishing (else env OMNI_RELAY_TOKEN)")
+    p.add_argument("--max-msgs", type=int, default=200,
+                   help="max buffered messages per channel (ring buffer)")
+    p.add_argument("--debug", action="store_true")
+    args = p.parse_args(argv)
 
+    if not args.token:
+        sys.stderr.write(
+            "OMNI_RELAY_TOKEN is not set. Refusing to start an unauthenticated "
+            "relay on 0.0.0.0.\nGenerate one:\n"
+            "  OMNI_RELAY_TOKEN=$(python -c \"import secrets;print(secrets.token_hex(16))\")\n"
+            "  python relay.py\n"
+        )
+        raise SystemExit(2)
 
-app._omni_relay_state = _debug_state
-app._omni_relay_seq = lambda: _seq
+    relay = Relay(max_msgs=args.max_msgs)
+    app = create_app(relay, args.token)
+    app.run(host=args.host, port=args.port, debug=args.debug, threaded=True)
 
 
 if __name__ == "__main__":
-    port = int(os.environ.get("OMNI_RELAY_PORT", "9000"))
-    if not RELAY_TOKEN:
-        sys.stderr.write(
-            "[relay] WARNING: OMNI_RELAY_TOKEN is unset — publishing is disabled "
-            "(all /pub will 401). Set it to a long random value.\n")
-    app.run(host="0.0.0.0", port=port)
+    main()

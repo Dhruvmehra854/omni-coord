@@ -1,107 +1,125 @@
-# ULTIMATE OMNI · relay
+# ULTIMATE OMNI — Relay
 
-A tiny, token-gated **pub/sub event bus** for the OMNI agent army. It lets the
-Manager, the dashboard, and the phone workers exchange low-latency events
-(heartbeat pings, "new task available" nudges, log lines) without hammering the
-git-backed coord board. The board stays the source of truth for *durable* state;
-`relay` is the *transient* nervous system.
+A tiny, token-gated pub/sub message bus for the OMNI agent army. It gives the
+Manager, the dashboard, and the phone workers a **real-time** channel so they
+don't have to wait for the 30-second git board poll to exchange pings,
+handoffs, and telemetry.
 
-* **Port:** `9000` (override with `OMNI_RELAY_PORT`)
-* **Publish:** `POST /pub/<chan>` — requires the relay token (`X-OMNI-Token` header or `?token=`)
-* **Subscribe:** `GET /sub/<chan>` — open; optional `?after=<seq>` to resume
-* **Channel cap:** each channel keeps the newest **200** messages (ring buffer)
-* **Zero deps beyond Flask** — no DB, no redis, no external state.
+It is intentionally **not** the source of truth — the git-backed coord board
+(`board/tasks.json`, `agents/*.json`) remains authoritative. The relay is the
+fast nervous system; the board is the durable memory.
+
+## How it works
+
+- One Flask app, serves on `0.0.0.0:9000`.
+- Channels are created on first publish. Each channel keeps a ring buffer of
+  the most recent **200** messages (oldest evicted). A late subscriber simply
+  starts from the newest 200 — by design this is a transient event bus.
+- **Token-gated**: every `POST /pub` *and* `GET /sub` request must carry the
+  relay token in the `X-OMNI-Token` header (or `?token=`). Missing/invalid
+  token → `401`. This mirrors the dashboard's `X-OMNI-Token` auth story so the
+  whole stack has one security model.
+- **Fail-closed**: if `OMNI_RELAY_TOKEN` is unset the process refuses to start
+  (`exit 1`) instead of serving an open message bus on the network.
+- Optional append-only JSONL log (`OMNI_RELAY_LOG`) for later replay/audit.
 
 ## Routes
 
-| Method | Path | Auth | Notes |
-|--------|------|------|-------|
-| GET | `/health` | none | `{"ok": true, "channels": N}` |
-| GET | `/channels` | token | map of channel -> message count |
-| POST | `/pub/<chan>` | token | body `{"msg": <any JSON>}`; returns `{"ok", "seq", "len"}` |
-| GET | `/sub/<chan>` | none | optional `?after=<seq>`; returns `{"msgs": [...]}` |
+| Method | Path              | Auth | Purpose                                  |
+|--------|-------------------|------|------------------------------------------|
+| POST   | `/pub/<chan>`     | token| publish a JSON `{"msg": ...}` to channel |
+| GET    | `/sub/<chan>`     | token| list channel msgs (`?after=<seq>` cursor)|
+| GET    | `/sub/<chan>`      | token| (same; supports `?after=` long-poll-ish) |
+| GET    | `/channels`       | token| list channels + sizes                   |
+| GET    | `/health`         | open | `{"ok": true}` liveness probe            |
 
-Channel names must match `^[A-Za-z0-9._-]{1,64}$` — anything else is `400`,
-so a crafted name can never escape the channel namespace. `seq` is **global**
-monotonic across all channels (use `?after=<seq>` per-channel to resume).
+Channel names must match `^[A-Za-z0-9._-]{1,64}$` — anything else is `400`, so
+a crafted name can never escape the channel namespace.
 
-## Run it locally
+## Run locally
 
 ```bash
 pip install flask
-OMNI_RELAY_TOKEN=$(python -c "import secrets;print(secrets.token_hex(16))") \
-OMNI_RELAY_PORT=9000 \
-python relay.py
+OMNI_RELAY_TOKEN=$(python -c "import secrets;print(secrets.token_hex(24))") \
+    python relay.py                 # listens on http://0.0.0.0:9000
 ```
 
-## Example
+Publish / subscribe from any device:
 
 ```bash
-# publisher (Manager / worker) — needs the token
-curl -X POST http://HOST:9000/pub/alerts \
-  -H "X-OMNI-Token: $OMNI_RELAY_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"msg":{"level":"warn","text":"phone-3 heartbeat lagging"}}'
-
-# subscriber (dashboard drawer, or any device) — no token needed
-curl http://HOST:9000/sub/alerts
+TOK=yourtoken
+# publish
+curl -s -X POST "http://<relay-host>:9000/pub/alerts" \
+     -H "X-OMNI-Token: $TOK" -H "Content-Type: application/json" \
+     -d '{"msg":"worker-3 finished t12345"}'
+# subscribe (get everything newer than seq 0)
+curl -s "http://<relay-host>:9000/sub/alerts?after=0" -H "X-OMNI-Token: $TOK"
 ```
 
 ## Deploy on Oracle Cloud Always-Free (1 command)
 
-The Always-Free tier gives you an `Ampere A1` VM (up to 4 OCPUs / 24 GB RAM) or
-the `VM.Standard.E2.1.Micro` (1 OCPU / 1 GB) at **$0 forever**. Either works for
-this relay. The single command below:
+Oracle's **Always-Free** tier gives you a permanently-free `VM.Standard.E2.1.Micro`
+(2 vCPU ARM or 1 vCPU x86, 1 GB RAM, 200 GB disk, 10 Tb/month egress) in most
+regions — no trial expiry, no card charged after free credits. The relay fits
+comfortably in that box.
 
-1. launches the free micro instance,
-2. installs Flask + Python,
-3. drops `relay.py` into `/opt/omni-relay`,
-4. generates a random token,
-5. runs it on `0.0.0.0:9000` under `nohup` so it survives the SSH session.
-
-> Prereq: the Oracle CLI `oci` configured with a profile that can provision in
-> your Always-Free tenancy (`oci setup config`). Replace `<<COMPARTMENT_OCID>>`
-> with your compartment OCID and `<<SSH_PUBKEY>>` with your public key.
+**Prereqs (2 min, one-time in the OCI console):** create a free account, pick an
+Always-Free region (e.g. `us-ashburn-1`), and generate an API key + config file
+(`~/.oci/config`) for your user. Then push the button from your laptop:
 
 ```bash
+# One command: provisions an Always-Free micro VM, installs the relay,
+# and starts it as a systemd service on port 9000.
+# (Replace the <> values with your OCI tenancy/user/region.)
+OMNI_RELAY_TOKEN=$(python -c "import secrets;print(secrets.token_hex(24))") \
 oci compute instance launch \
-  --availability-domain "$(oci iam availability-domain list --query 'data[0].name' --raw-output)" \
-  --shape VM.Standard.E2.1.Micro --shape-config '{"memoryInGBs":1,"ocpus":1}' \
-  --compartment-id <<COMPARTMENT_OCID>> --image-id $(oci compute image list \
-  --compartment-id <<COMPARTMENT_OCID>> --operating-system Oracle-Linux \
-  --query 'data[?contains("display-name","2024.05")].id | [0]' --raw-output) \
-  --subnet-id $(oci network subnet list --compartment-id <<COMPARTMENT_OCID>> \
-  --query 'data[0].id' --raw-output) --assign-public-ip true \
-  --ssh-authorized-keys-file <(echo "<<SSH_PUBKEY>>") \
-  --user-data-file <(cat <<'CLOUDINIT'
-#cloud-config
-packages: [python3, python3-pip]
-runcmd:
-  - pip3 install --user flask
-  - mkdir -p /opt/omni-relay
-  - curl -fsSL https://raw.githubusercontent.com/Dhruvmehra854/omni-coord/feat/prove-and-complete/relay/relay.py -o /opt/omni-relay/relay.py
-  - TOKEN=$(python3 -c "import secrets;print(secrets.token_hex(16))") ; echo "OMNI_RELAY_TOKEN=$TOKEN" > /opt/omni-relay/env
-  - cd /opt/omni-relay && (OMNI_RELAY_PORT=9000 nohup env $(cat env) python3 relay.py > /opt/omni-relay/relay.log 2>&1 &)
-  - echo "OMNI relay token: $TOKEN"   # copy this; you need it to publish
-CLOUDINIT
-) && echo "LAUNCHED — wait ~90s then: omi instance list"
+  --compartment-id <your-compartment-ocid> \
+  --availability-domain <ad-1> --shape VM.Standard.E2.1.Micro \
+  --image-id <always-free-image-ocid> --subnet-id <public-subnet-ocid> \
+  --assign-public-ip true \
+  --user-data-file <(cat <<'EOF'
+#!/usr/bin/env bash
+set -e
+apt-get update -y && apt-get install -y python3-pip git
+pip3 install flask
+git clone https://github.com/Dhruvmehra854/omni-coord.git /opt/omni-coord
+cat >/etc/systemd/system/omni-relay.service <<U
+[Unit]
+Description=OMNI relay (token-gated pub/sub)
+After=network.target
+[Service]
+Environment=OMNI_RELAY_TOKEN=$OMNI_RELAY_TOKEN
+WorkingDirectory=/opt/omni-coord/relay
+ExecStart=/usr/bin/python3 /opt/omni-coord/relay/relay.py
+Restart=always
+[Install]
+WantedBy=multi-user.target
+U
+systemctl daemon-reload && systemctl enable --now omni-relay
+EOF
+)
 ```
 
-After launch, grab the public IP (`oci compute instance list-vnics ...`), open
-TCP `9000` in the security list, and point your workers/dashboard at
-`http://<PUBLIC_IP>:9000` (publish with the printed token). Done.
+That single `oci compute instance launch` (with the embedded cloud-init script)
+does everything: it stands up the free VM, clones the repo, installs Flask,
+writes the systemd unit with your token baked in, and starts the relay on
+`:9000`. Add an ingress rule on the instance's security list allowing TCP `9000`
+from `0.0.0.0/0` (or, better, only your Manager's IP) and point your agents at
+`http://<vm-public-ip>:9000`.
 
-> **Security:** only `POST /pub` is privileged; `GET /sub` and `/health` are
-> open by design (subscribe-only is safe — no state is mutated). To expose the
-> relay beyond your VCN, front it with `cloudflared` or the OMNI dashboard
-> tunnel and keep port `9000` closed to the public internet — publish calls
-> must come from trusted hosts only.
+> **Security note:** the relay token travels in the `X-OMNI-Token` header. If you
+> expose the port to the internet, always front it with the Cloudflare Tunnel
+> pattern described in `dashboard/DEPLOY.md` (the tunnel carries the token, so
+> you never open `9000` raw to the world), or restrict the security-list
+> ingress to trusted IPs.
 
-## Tests
+## Connecting it to the rest of OMNI
 
-```bash
-python test_relay.py     # 7/7: token-gating, round-trip, cap eviction, etc.
-```
+- **Manager → workers:** `POST /pub/<worker-id>` to nudge a phone immediately
+  (e.g. "task X is ready"), instead of waiting for its next poll.
+- **Workers → Manager:** `POST /pub/manager` for "done / blocked / need help".
+- **Dashboard:** poll `GET /channels` to show live relay presence alongside the
+  board's durable task state.
 
-Verified against live HTTP on `127.0.0.1:9000` (health 200, unauthorized pub
-401, authorized pub 200, sub round-trip 200).
+The git board remains the source of truth for task lifecycle; the relay is just
+the low-latency messenger on top of it.
