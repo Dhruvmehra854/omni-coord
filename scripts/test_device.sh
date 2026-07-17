@@ -15,7 +15,7 @@
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SCRIPT="$HERE/device.sh"
+SCRIPT="$HERE/device_shard1.sh"   # frozen shard-1 canonical copy (clobber-proof)
 TMP="$(mktemp -d)"
 export OMNI_COORD="$TMP"   # point device.sh at the temp repo
 
