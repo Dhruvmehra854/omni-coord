@@ -14,10 +14,11 @@ Design
             optionally `?since=<id>` to get only newer ones; `?wait=1` does a
             short long-poll that returns as soon as a new message arrives or
             after `?timeout=` seconds, default 8.)
-* Security: every MUTATING request (POST /pub) MUST carry a valid token, either
-  in the `X-OMNI-Token` header or as `?token=`. Missing/invalid -> 401, no
-  message stored. Read (GET /sub) is intentionally open so a freshly-provisioned
-  phone can subscribe without first holding a token.
+* Security: every request EXCEPT the open `/health` probe MUST carry a valid
+  token, either in the `X-OMNI-Token` header or as `?token=`.
+  Missing/invalid -> 401, no message stored or returned. This matches the
+  dashboard's token model so the whole stack has one security story. Read and
+  write are both gated.
 * Fail-closed: if OMNI_RELAY_TOKEN is unset AND no --token given, the app
   REFUSES to start (better an error than an open relay on 0.0.0.0).
 
@@ -124,9 +125,10 @@ def create_app(relay: Relay, token: str):
         return bool(tok) and tok == app.config["TOKEN"]
 
     @app.before_request
-    def _guard_publish():
-        # Only POST (mutating) requires the token. GET (subscribe) is open.
-        if request.method == "GET":
+    def _guard_all():
+        # Every request except the open liveness probe requires a valid token.
+        # This matches the dashboard's X-OMNI-Token model and the relay README.
+        if request.path == "/health":
             return None
         if _auth_ok():
             return None
