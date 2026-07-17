@@ -14,7 +14,7 @@
 # if omni-coord is PRIVATE you must use the token-clone form below instead
 # (it authenticates with your PAT and works for private repos):
 #
-#   GITHUB_TOKEN=*** LLM_KEY=*** bash -c "git clone https://***@github.com/Dhruvmehra854/omni-coord.git /tmp/omni-coord && bash /tmp/omni-coord/install.sh"
+#   GITHUB_TOKEN=*** LLM_KEY=*** bash -c "git clone https://***@github.com/Dhruvmehra854/omni-coord.git \$HOME/omni-coord && bash \$HOME/omni-coord/install.sh"
 #
 # (If you host the repo publicly, the raw-CDN form above also works.)
 # Optional env overrides: OMNI_PROVIDER (default openrouter), OMNI_MODEL, OMNI_HEAVY=1 (PC only)
