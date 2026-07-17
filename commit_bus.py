@@ -22,6 +22,7 @@ Design:
 """
 
 import subprocess
+import sys
 import time
 import os
 
@@ -65,8 +66,8 @@ def commit_bus(coord, edit_fn, message, max_retries=12):
         if has_origin:
             _run(["git", "-C", coord, "fetch", "-q", "origin"], coord, timeout=60)
             _run(["git", "-C", coord, "checkout", "-q", branch], coord)
-            _run(["git", "-C", coord, "merge", "-q", "origin/%s" % branch, "--no-edit"],
-                 coord)
+            _run(["git", "-C", coord, "merge", "-q", "origin/%s" % branch,
+                  "--no-edit", "--allow-unrelated-histories"], coord)
         changed = edit_fn()
         if not changed:
             return True
@@ -79,13 +80,5 @@ def commit_bus(coord, edit_fn, message, max_retries=12):
         pr = _run(["git", "-C", coord, "push", "-q", "origin", branch], coord, timeout=60)
         if pr.returncode == 0:
             return True
-        # TEMP DEBUG: capture real push failure
-        import subprocess as _sp
-        with open("/tmp/push_err.log","a") as _f:
-            _f.write("
-=== attempt %d ===
-" % attempt)
-            _sp.run(["git","-C",coord,"push","origin",branch],
-                    cwd=coord, stdout=_f, stderr=_sp.STDOUT, timeout=60)
         time.sleep(2 * (attempt + 1))  # backoff, then re-merge + re-edit
     raise RuntimeError("commit_bus: gave up after %d retries (bus contended)" % max_retries)
