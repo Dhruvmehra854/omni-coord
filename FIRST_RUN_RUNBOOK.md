@@ -12,7 +12,7 @@ Follow this in order. Each step is verifiable.
 ## 1. Bootstrap the phone (one command, runs 24/7)
 Paste into Termux:
 ```
-GITHUB_TOKEN=ghp_xxx LLM_KEY=ogw_xxx OMNI_PROVIDER=custom bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dhruvmehra854/omni-coord/main/install.sh)"
+GITHUB_TOKEN=ghp_xxx LLM_KEY=ogw_xxx OMNI_PROVIDER=custom bash -c "git clone https://ghp_xxx@github.com/Dhruvmehra854/omni-coord.git /tmp/omni-coord && bash /tmp/omni-coord/install.sh"
 ```
 Expected: prints `WORKER ONLINE`.
 

@@ -9,7 +9,7 @@ Run this single command. Replace the tokens with the real ones. It installs
 Termux packages, Hermes, clones the 3 OMNI repos, configures the model, taps the
 skill hub (incl. internet), and starts the worker. It prints "WORKER ONLINE".
 ───────────────────────────────────────────────────
-GITHUB_TOKEN=<YOUR_GITHUB_PAT> LLM_KEY=<YOUR_LLM_KEY> OMNI_PROVIDER=custom bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dhruvmehra854/omni-coord/main/install.sh)"
+GITHUB_TOKEN=<YOUR_GITHUB_PAT> LLM_KEY=<YOUR_LLM_KEY> OMNI_PROVIDER=custom bash -c "git clone https://<YOUR_GITHUB_PAT>@github.com/Dhruvmehra854/omni-coord.git /tmp/omni-coord && bash /tmp/omni-coord/install.sh"
 
 If you are on the default OpenRouter backend instead of gitlawb, drop
 `OMNI_PROVIDER=custom` (leave GITHUB_TOKEN and LLM_KEY).
