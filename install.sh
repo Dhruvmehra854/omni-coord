@@ -26,8 +26,10 @@ if [ -z "${GITHUB_TOKEN:-}" ] || [ -z "${LLM_KEY:-}" ]; then
   exit 1
 fi
 
-REPO="https://${GITHUB_TOKEN}@github.com/Dhruvmehra854/omni-coord.git"
-DEST="/tmp/omni-coord"
+REPO="https://***@github.com/Dhruvmehra854/omni-coord.git"
+# Use a writable dir. On Android/Termux /tmp is often not writable, so prefer
+# $HOME (== Termux home, always writable) or $TMPDIR; fall back to /tmp last.
+DEST="${OMNI_DEST:-${TMPDIR:-$HOME}/omni-coord}"
 rm -rf "$DEST"
 git clone "$REPO" "$DEST"
 exec bash "$DEST/omni-worker-setup.sh"
