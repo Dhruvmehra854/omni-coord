@@ -29,6 +29,9 @@ def _run(cmd, cwd):
 
 
 def main():
+    dry = os.environ.get("OMNI_CURATE_DRY") in ("1", "true", "yes")
+    if dry:
+        print("[dry-run] scanning approvals, no commit/push will happen")
     if not os.path.isdir(APPROVALS):
         print("no approvals dir; nothing to curate")
         return
@@ -49,6 +52,10 @@ def main():
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         with open(dest, "w") as f:
             f.write(content)
+        if dry:
+            print("[dry-run] would curate skill: %s (skipped commit/push)" % name)
+            pushed += 1
+            continue
         # commit + push the new/updated skill
         _run(["git", "add", "-A"], SKILLS)
         r = _run(["git", "commit", "-q", "-m", "curate: add skill %s" % name], SKILLS)
