@@ -582,7 +582,7 @@ async function openDrawer(id){
   document.getElementById('agentDrawer').classList.add('open');
   try{
     const d=await A('/api/agents/'+encodeURIComponent(id)+'/log');
-    if(!d.exists){document.getElementById('drawerBody').innerHTML=
+    if(!d.ok){document.getElementById('drawerBody').innerHTML=
       '<div class=empty>no heartbeat file for '+esc(id)+'</div>';return;}
     const rows=[];
     rows.push('<div class=lbl>state</div><code>'+
