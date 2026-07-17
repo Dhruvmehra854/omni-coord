@@ -156,7 +156,6 @@ def main():
         secret = guard.scan_for_secrets(out)
         risky = guard.is_risky(task["title"]) or guard.is_risky(out)
         if not safe or secret or risky:
-            board.set_status(board_path, tid, "blocked")
             reason = "security gate"
             if not safe:
                 reason = why
@@ -164,6 +163,10 @@ def main():
                 reason = "result/output contains a leaked secret (%s...); do NOT commit" % secret[:6]
             elif risky:
                 reason = "task/result matches a destructive-command pattern; review before commit"
+            # Park the approval FIRST, then flip status to blocked. This makes the
+            # gate atomic: any observer that sees `blocked` is guaranteed to also
+            # see the parked approval (the dashboard/test poll status and would
+            # otherwise race the two writes).
             _park_approval(
                 coord, agent, tid,
                 "git -C %s add -A && git -C %s commit -m 'omni: %s' && git -C %s push -u origin %s"
@@ -171,6 +174,7 @@ def main():
                 reason)
             board.audit_log(coord, "security_block", {
                 "agent": agent, "task": tid, "reason": reason})
+            board.set_status(board_path, tid, "blocked")
             print("[worker] SECURITY: blocked auto-commit for", tid, "-", reason)
         else:
             # push result + mark status

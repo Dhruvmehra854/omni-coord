@@ -1,14 +1,22 @@
-"""Verification gate for relay/relay.py (flat Flask app, token-gated pub).
+"""Verification gate for relay/relay.py (token-gated pub/sub bus).
 
 Run:  python test_relay.py
-Uses Flask's in-process test client (no socket). Asserts real behaviours:
-  - POST /pub/<chan> (with token) stores + returns seq
-  - GET  /sub/<chan> returns buffered messages (read is open)
-  - since=<seq> filters correctly
+      python -m pytest test_relay.py
+
+Uses Flask's in-process test client (no socket). Asserts the REAL behaviours
+of the current relay:
+
+  - POST /pub/<chan> (with token) stores + returns the message
+  - GET  /sub/<chan> returns buffered messages (token required, like /pub)
+  - since=<seq> (alias ?after=) filters correctly
   - channel cap (default 200) evicts oldest (ring buffer)
   - POST without token -> 401, nothing stored
+  - GET without token  -> 401 (the relay gates every route except /health)
   - GET /channels (token) lists channel sizes
-  - GET /health returns ok
+  - GET /health returns ok (open, no token)
+
+The relay uses an app FACTORY (`create_app(relay, token)`), so the test builds
+its own client with a known token instead of relying on a module-level `app`.
 """
 import sys
 import os
@@ -21,7 +29,9 @@ os.environ["OMNI_RELAY_TOKEN"] = TOKEN
 
 
 def make_client():
-    return relay.app.test_client()
+    r = relay.Relay(max_msgs=200)
+    app = relay.create_app(r, TOKEN)
+    return app.test_client()
 
 
 def test_pub_sub_roundtrip():
@@ -31,12 +41,13 @@ def test_pub_sub_roundtrip():
     assert r.status_code == 200, r.status_code
     body = r.get_json()
     assert body["ok"] is True
-    assert body["seq"] == 1
-    r = c.get("/sub/alerts")
+    assert body["msg"]["id"] == 1
+    r = c.get("/sub/alerts", headers={"X-OMNI-Token": TOKEN})
     assert r.status_code == 200
     j = r.get_json()
-    assert j["len"] == 1
-    assert j["msgs"][0]["msg"]["text"] == "deploy done"
+    assert j["ok"] is True
+    assert j["count"] == 1
+    assert j["messages"][0]["data"]["text"] == "deploy done"
     print("  ok  pub/sub roundtrip")
 
 
@@ -44,22 +55,22 @@ def test_since_filter():
     c = make_client()
     for i in range(3):
         c.post("/pub/ch", json={"msg": i}, headers={"X-OMNI-Token": TOKEN})
-    r = c.get("/sub/ch?after=1")
+    r = c.get("/sub/ch?since=1", headers={"X-OMNI-Token": TOKEN})
     j = r.get_json()
-    seqs = [m["seq"] for m in j["msgs"]]
+    seqs = [m["id"] for m in j["messages"]]
     assert seqs == [2, 3], seqs
     print("  ok  since filter (seqs %s)" % seqs)
 
 
 def test_cap_evicts_oldest():
-    CAP = 200  # matches relay.CHANNEL_CAP
+    CAP = 200  # matches Relay default max_msgs
     c = make_client()
     for i in range(CAP + 25):
         c.post("/pub/cap", json={"msg": i}, headers={"X-OMNI-Token": TOKEN})
-    r = c.get("/sub/cap")
+    r = c.get("/sub/cap", headers={"X-OMNI-Token": TOKEN})
     j = r.get_json()
-    assert j["len"] == CAP, j["len"]
-    lowest = min(m["seq"] for m in j["msgs"])
+    assert j["count"] == CAP, j["count"]
+    lowest = min(m["id"] for m in j["messages"])
     assert lowest == 26, lowest  # 25 oldest evicted
     print("  ok  cap=%d evicted oldest (lowest seq now %d)" % (CAP, lowest))
 
@@ -68,17 +79,18 @@ def test_post_requires_token():
     c = make_client()
     r = c.post("/pub/sec", json={"msg": "x"})  # no token
     assert r.status_code == 401, r.status_code
-    # read (GET) is open by design — no token needed
+    # read is gated too — GET without token is 401
     r2 = c.get("/sub/sec")
-    assert r2.status_code == 200, r2.status_code
-    print("  ok  POST without token -> 401 (GET read stays open)")
+    assert r2.status_code == 401, r2.status_code
+    print("  ok  POST and GET without token -> 401 (token-gated)")
 
 
 def test_token_via_query_param():
     c = make_client()
     r = c.post("/pub/q?token=" + TOKEN, json={"msg": "via-query"})
     assert r.status_code == 200, r.status_code
-    assert c.get("/sub/q").get_json()["len"] == 1
+    r2 = c.get("/sub/q?token=" + TOKEN)
+    assert r2.status_code == 200 and r2.get_json()["count"] == 1
     print("  ok  token accepted via ?token= query param")
 
 
@@ -90,7 +102,7 @@ def test_health_and_channels():
     assert h["ok"] is True
     chans = c.get("/channels", headers={"X-OMNI-Token": TOKEN}).get_json()["channels"]
     assert "a" in chans and "b" in chans, chans
-    print("  ok  /health + /channels list (%s)" % chans)
+    print("  ok  /health (open) + /channels list (%s)" % chans)
 
 
 if __name__ == "__main__":
