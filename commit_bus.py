@@ -27,10 +27,15 @@ import os
 
 
 def _run(cmd, cwd, timeout=30):
-    return subprocess.run(
+    r = subprocess.run(
         cmd, cwd=cwd,
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout,
     )
+    if r.returncode != 0 and cmd[:1] == ["git"]:
+        sys.stderr.write("GITERR[%d] %s :: %s\n" % (
+            r.returncode, " ".join(cmd),
+            (r.stderr or b"").decode(errors="replace")[-400:]))
+    return r
 
 
 def _branch(coord):
@@ -71,7 +76,16 @@ def commit_bus(coord, edit_fn, message, max_retries=12):
         _run(["git", "-C", coord, "commit", "-q", "-m", message], coord)
         if not has_origin:
             return True
-        if _run(["git", "-C", coord, "push", "-q", "origin", branch], coord, timeout=60).returncode == 0:
+        pr = _run(["git", "-C", coord, "push", "-q", "origin", branch], coord, timeout=60)
+        if pr.returncode == 0:
             return True
+        # TEMP DEBUG: capture real push failure
+        import subprocess as _sp
+        with open("/tmp/push_err.log","a") as _f:
+            _f.write("
+=== attempt %d ===
+" % attempt)
+            _sp.run(["git","-C",coord,"push","origin",branch],
+                    cwd=coord, stdout=_f, stderr=_sp.STDOUT, timeout=60)
         time.sleep(2 * (attempt + 1))  # backoff, then re-merge + re-edit
     raise RuntimeError("commit_bus: gave up after %d retries (bus contended)" % max_retries)
