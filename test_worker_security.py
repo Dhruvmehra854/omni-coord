@@ -29,10 +29,16 @@ def main():
     env["GIT_AUTHOR_NAME"]=env["GIT_COMMITTER_NAME"]="s"
     env["GIT_AUTHOR_EMAIL"]=env["GIT_COMMITTER_EMAIL"]="s@local"
     env["HOME"]=root
-    origin=os.path.join(root,"oc.git"); coord=os.path.join(root,"coord"); code=os.path.join(root,"code")
+    # NOTE: coord and code must NOT share one bare origin. Both would push to
+    # `main` and diverge (unrelated histories), which makes commit_bus's push
+    # non-fast-forward and the test report a false "bus contended". Give code
+    # its own bare origin so the two repos stay independent.
+    origin=os.path.join(root,"oc.git"); coord=os.path.join(root,"coord")
+    code_origin=os.path.join(root,"code.git"); code=os.path.join(root,"code")
     git(["init","-q","--bare","-b","main",origin],cwd=None,env=env)
+    git(["init","-q","--bare","-b","main",code_origin],cwd=None,env=env)
     git(["clone","-q",origin,coord],cwd=None,env=env)
-    git(["clone","-q",origin,code],cwd=None,env=env)
+    git(["clone","-q",code_origin,code],cwd=None,env=env)
     for s in ("board","agents","control","results","approvals"):
         os.makedirs(os.path.join(coord,s),exist_ok=True)
     json.dump({"tasks":[]},open(os.path.join(coord,"board","tasks.json"),"w"))
