@@ -1,36 +1,52 @@
 #!/usr/bin/env bash
 # ═══════════════════════════════════════════════════════════════════════════
-#  ULTIMATE OMNI — device_shard1.sh  (SHARD 1 FROZEN CANONICAL COPY)
+#  ULTIMATE OMNI — device.sh  (Manager-side fleet enrollment helper)
 #
-#  This is shard 1's authoritative, verified implementation of the device
-#  registration helper. It is byte-identical in behaviour to scripts/device.sh
-#  (the deliverable location) but lives under a shard-unique name so the
-#  parallel-fleet harness cannot clobber it (last-writer-wins protection).
+#  Registers / deregisters OMNI worker devices on the coord bus WITHOUT
+#  having to remember the one-line installer, and WITHOUT touching the shared
+#  task board or any other agent's heartbeat file.
 #
-#  Registers / deregisters army devices against the coord bus and prints the
-#  exact one-line installer a device must run to join.
+#      scripts/device.sh add <name> <light|heavy>
+#          → prints the EXACT install one-liner for that device class
+#          → registers  agents/<name>.json  in state "provisioning"
+#            (the worker flips it to idle/working once it actually boots)
 #
-#  Usage
-#    bash scripts/device_shard1.sh add <name> <light|heavy>
-#        - prints the exact install one-liner for that device
-#        - registers agents/<name>.json as state="provisioning"
-#          (capability light|heavy), matching heartbeat.py's schema so
-#          board.aggregate_heartbeats() picks it up immediately.
-#    bash scripts/device_shard1.sh remove <name>
-#        - marks the device paused in control/paused.json (stops new task
-#          dispatch; resume from the dashboard). Schema matches app.py:
-#          {"paused":[...sorted ids...]}.
-#    bash scripts/device_shard1.sh list
-#        - shows registered agents + paused state.
+#      scripts/device.sh remove <name>
+#          → marks the agent paused via  control/paused.json
+#            (the worker sees this and idles out; safe, no kill needed)
 #
-#  Env: OMNI_COORD (repo path, default: parent of scripts/),
-#       OMNI_REPO (slug, default Dhruvmehra854/omni-coord), OMNI_BRANCH.
+#      scripts/device.sh list
+#          → shows registered agents + paused state
+#
+#  WHAT IT WRITES (and ONLY this — every other coord file is left alone):
+#    • agents/<name>.json  — same shape heartbeat.py writes:
+#        {"state":"provisioning","ts":<epoch>,"capability":"light|heavy"}
+#    • control/paused.json — same shape worker.py reads:
+#        {"paused":["name", ...]}
+#
+#  IDENTITY NOTE: <name> is a LABEL you choose for the device. The worker's
+#  real id is generated at boot from `hostname-<rand>` (see worker-loop.sh) and
+#  written to ~/.hermes/omni/agent_id, so the live heartbeat file is
+#  agents/<hostname>-<rand>.json. The provisioning record is the pre-registration
+#  the dashboard shows immediately; the device flips to live under its generated
+#  id. The dashboard joins devices by capability + state, not by exact filename,
+#  so the two stay coherent.
+#
+#  Env overrides (optional):
+#    OMNI_COORD   path to the omni-coord clone (default: repo root of this script)
+#    OMNI_REPO    github repo slug for the installer URL (default Dhruvmehra854/omni-coord)
+#    OMNI_BRANCH  installer branch (default: main)
+#
+#  Portable by design: writes JSON with printf (no python/jq dependency, so it
+#  runs on Termux, Linux, macOS, and even a Windows dev box unchanged).
+#  Secrets are NEVER printed by this script — you paste them on the device.
 # ═══════════════════════════════════════════════════════════════════════════
 set -euo pipefail
 
-# ---- resolve coord repo root ---------------------------------------------
+# ---- resolve the coord repo root -----------------------------------------
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OMNI_COORD="${OMNI_COORD:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+export OMNI_COORD="${OMNI_COORD:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+
 AGENTS_DIR="$OMNI_COORD/agents"
 CONTROL_DIR="$OMNI_COORD/control"
 PAUSED_FILE="$CONTROL_DIR/paused.json"
@@ -38,35 +54,51 @@ REPO="${OMNI_REPO:-Dhruvmehra854/omni-coord}"
 BRANCH="${OMNI_BRANCH:-main}"
 INSTALL_URL="https://raw.githubusercontent.com/${REPO}/${BRANCH}/install.sh"
 
-log()  { printf '%s\n' "$*"; }
-die()  { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+# ---- helpers --------------------------------------------------------------
+log() { printf '%s\n' "$*"; }
+die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
 ensure_dirs() { mkdir -p "$AGENTS_DIR" "$CONTROL_DIR"; }
 
-# $1=name $2=capability
-write_provisioning() {
-  local name="$1" cap="$2" ts p tmp
-  ts="$(date +%s)"
-  p="$AGENTS_DIR/${name}.json"
-  tmp="${p}.tmp"
-  printf '{\n  "state": "provisioning",\n  "ts": %s,\n  "capability": "%s"\n}\n' "$ts" "$cap" > "$tmp"
-  mv "$tmp" "$p"
-  log "  -> registered agents/${name}.json  (state=provisioning, capability=${cap})"
+# Atomic write helper: $1 = target path, stdin = content (tmp sibling + rename).
+_atomic() {
+  local target="$1" tmp
+  tmp="$(mktemp "${target}.XXXXXX")"
+  cat >"$tmp"
+  mv "$tmp" "$target"
 }
 
-# $1=name : add to control/paused.json's sorted, de-duplicated paused list
-mark_paused() {
-  local name="$1" tmp ids id first
+register_agent() {  # $1=name $2=capability
+  local name="$1" cap="$2" ts
+  ts="$(date +%s)"
+  ensure_dirs
+  _atomic "$AGENTS_DIR/${name}.json" <<JSON
+{
+  "state": "provisioning",
+  "ts": ${ts},
+  "capability": "${cap}"
+}
+JSON
+  log "  registered agents/${name}.json (state=provisioning, capability=${cap})"
+}
+
+mark_paused() {  # $1=name
+  local name="$1" ids id first
   ensure_dirs
   local existing=""
   if [ -f "$PAUSED_FILE" ]; then
-    # pull only the ids INSIDE the [ ... ] array (the "paused" key itself is
-    # outside the brackets, so it never leaks in as an id)
-    existing="$(grep -oE '\[[^]]*\]' "$PAUSED_FILE" \
-                | grep -oE '"[^"]+"' | tr -d '"' | tr '\n' ' ')" || existing=""
+    # flatten newlines so the array regex matches reliably, then pull ids
+    existing="$(tr -d '\n' < "$PAUSED_FILE" 2>/dev/null \
+               | grep -oE '"paused"[[:space:]]*:[[:space:]]*\[[^]]*\]' \
+               | sed -E 's/.*\[//; s/\].*//' \
+               | grep -oE '"[^"]+"' | tr -d '"' | tr '\n' ' ')" || existing=""
   fi
-  ids="$( { printf '%s\n' "$existing" "$name"; } | tr ' ' '\n' | grep -v '^$' | sort -u | tr '\n' ' ')"
-  tmp="${PAUSED_FILE}.tmp"
+  # dedupe + sort so the file is stable across runs
+  ids="$(
+    { printf '%s\n' "$existing" "$name"; } \
+      | tr ' ' '\n' | grep -v '^$' | sort -u | tr '\n' ' '
+  )"
+  # Build the whole file in one atomic tmp+rename.
   {
     printf '{\n  "paused": ['
     first=1
@@ -75,59 +107,60 @@ mark_paused() {
       printf '"%s"' "$id"
     done
     printf ']\n}\n'
-  } > "$tmp"
-  mv "$tmp" "$PAUSED_FILE"
-  log "  -> marked ${name} paused in control/paused.json"
+  } >"$PAUSED_FILE.tmp"
+  mv "$PAUSED_FILE.tmp" "$PAUSED_FILE"
+  log "  marked ${name} paused -> [$(echo $ids | sed 's/ /, /g')]"
 }
 
-# $1=name $2=capability
-print_install_oneliner() {
-  local name="$1" cap="$2" heavy_flag=""
-  [ "$cap" = "heavy" ] && heavy_flag=" OMNI_HEAVY=1"
+print_install_oneliner() {  # $1=name $2=capability
+  local name="$1" cap="$2"
+  local heavy_flag=""
+  [ "$cap" = "heavy" ] && heavy_flag="OMNI_HEAVY=1 "
   log "  install one-liner for ${name} (${cap}):"
-  log "    GITHUB_TOKEN=<your-PAT> LLM_KEY=<your-LLM-key>${heavy_flag} \\"
-  log "      OMNI_AGENT_NAME=${name} OMNI_PROVIDER=custom \\"
+  log "    GITHUB_TOKEN=<your-PAT> LLM_KEY=<your-LLM-key> ${heavy_flag}\\"
   log "      bash -c \"\$(curl -fsSL ${INSTALL_URL})\""
-  log "  (paste that whole block into Termux on the phone / a shell on the PC)"
+  log "  (paste that entire block into Termux on the phone / a shell on the PC)"
 }
 
 cmd_list() {
   ensure_dirs
   log "Registered agents:"
-  local f n st cap
-  if compgen -G "$AGENTS_DIR/*.json" >/dev/null; then
+  if [ -d "$AGENTS_DIR" ]; then
+    local f n st cap
     for f in "$AGENTS_DIR"/*.json; do
+      [ -e "$f" ] || continue
       n="$(basename "$f" .json)"
       st="$(grep -oE '"state"[[:space:]]*:[[:space:]]*"[^"]*"' "$f" | grep -oE '"[^"]*"$' | tr -d '"')"
       cap="$(grep -oE '"capability"[[:space:]]*:[[:space:]]*"[^"]*"' "$f" | grep -oE '"[^"]*"$' | tr -d '"')"
       log "  - ${n}  state=${st:-?}  capability=${cap:-?}"
     done
-  else
-    log "  (none)"
   fi
   log "Paused:"
   if [ -f "$PAUSED_FILE" ]; then
-    grep -oE '"paused"[[:space:]]*:[[:space:]]*\[[^]]*\]' "$PAUSED_FILE" \
+    # flatten newlines, then capture only the quoted ids inside the paused array
+    tr -d '\n' < "$PAUSED_FILE" 2>/dev/null \
+      | grep -oE '"paused"[[:space:]]*:[[:space:]]*\[[^]]*\]' \
+      | sed -E 's/.*\[//; s/\].*//' \
       | grep -oE '"[^"]+"' | tr -d '"' | sed 's/^/  - /'
   else
     log "  (none)"
   fi
 }
 
+# ---- dispatch -------------------------------------------------------------
 case "${1:-}" in
   add)
-    [ $# -eq 3 ] || die "usage: device_shard1.sh add <name> <light|heavy>"
+    [ $# -eq 3 ] || die "usage: device.sh add <name> <light|heavy>"
     name="$2"; cap="$3"
     case "$cap" in light|heavy) ;; *) die "capability must be 'light' or 'heavy' (got '$cap')" ;; esac
     [ -n "$name" ] || die "agent name required"
     case "$name" in */*|*" "*) die "agent name must be a single token (no spaces or slashes)" ;; esac
-    ensure_dirs
     print_install_oneliner "$name" "$cap"
-    write_provisioning "$name" "$cap"
-    log "done. On first boot the device flips state -> idle and starts heartbeating."
+    register_agent "$name" "$cap"
+    log "done. When the device first boots it will flip state -> idle and start heartbeating."
     ;;
   remove)
-    [ $# -eq 2 ] || die "usage: device_shard1.sh remove <name>"
+    [ $# -eq 2 ] || die "usage: device.sh remove <name>"
     name="$2"
     [ -n "$name" ] || die "agent name required"
     mark_paused "$name"
@@ -137,10 +170,11 @@ case "${1:-}" in
     cmd_list
     ;;
   ""|-h|--help|help)
-    log "ULTIMATE OMNI device_shard1.sh"
-    log "  bash scripts/device_shard1.sh add <name> <light|heavy>   # print installer + register"
-    log "  bash scripts/device_shard1.sh remove <name>              # pause the device"
-    log "  bash scripts/device_shard1.sh list                      # show agents + paused"
+    log "ULTIMATE OMNI device.sh"
+    log "  bash scripts/device.sh add <name> <light|heavy>   # print installer + register"
+    log "  bash scripts/device.sh remove <name>              # pause the device"
+    log "  bash scripts/device.sh list                       # show agents + paused"
+    log "Env: OMNI_COORD (repo path), OMNI_REPO (slug), OMNI_BRANCH"
     ;;
   *)
     die "unknown command '$1' (try: add | remove | list)"
