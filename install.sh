@@ -26,9 +26,10 @@ if [ -z "${GITHUB_TOKEN:-}" ] || [ -z "${LLM_KEY:-}" ]; then
   exit 1
 fi
 
-REPO="https://***@github.com/Dhruvmehra854/omni-coord.git"
-# Use a writable dir. On Android/Termux /tmp is often not writable, so prefer
-# $HOME (== Termux home, always writable) or $TMPDIR; fall back to /tmp last.
+REPO="https://github.com/Dhruvmehra854/omni-coord.git"
+# Clone with a PLAIN url; Git's credential store (seeded by the user or by
+# omni-worker-setup.sh) supplies the token. Avoids embedding the token in the
+# URL, which prompts for a password when the env var is empty/truncated.
 DEST="${OMNI_DEST:-${TMPDIR:-$HOME}/omni-coord}"
 rm -rf "$DEST"
 git clone "$REPO" "$DEST"

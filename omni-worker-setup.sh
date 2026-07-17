@@ -97,8 +97,11 @@ fi
 command -v hermes >/dev/null 2>&1 || { echo "[omni] FATAL: hermes not found after install." >&2; exit 1; }
 echo "[omni] Hermes: $(hermes --version 2>/dev/null || echo present)"
 
-# ---------- 4. Clone the three repos over HTTPS using the token -------------
-# Embedding the token in the remote URL lets pushes work with zero SSH setup.
+# ---------- 4. Clone the three repos over HTTPS ---------------------------------
+# We clone with a PLAIN url and let Git's credential store (seeded earlier by
+# install.sh / the user) supply the token. This avoids embedding $GITHUB_TOKEN
+# in the remote URL — which breaks (prompts for password) whenever the env var
+# is empty, truncated on paste, or a fine-grained token is used.
 mkdir -p "$OMNI_DIR"
 clone_or_pull() {  # $1=url $2=dest
   local url="$1" dest="$2"
@@ -107,7 +110,8 @@ clone_or_pull() {  # $1=url $2=dest
     git -C "$dest" pull -q 2>/dev/null || true
   else
     echo "[omni] cloning $url"
-    git clone "https://${GITHUB_TOKEN}@${url#https://}" "$dest"
+    # Use the credential store (XDG/global helper) — no token in URL.
+    git clone "$url" "$dest"
   fi
 }
 clone_or_pull "$OMNI_COORD_GIT"  "$COORD"
